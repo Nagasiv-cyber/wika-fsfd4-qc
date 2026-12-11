@@ -1,0 +1,14 @@
+services:
+  wika-qc-webapp:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "${PORT:-7860}:7860"
+    environment:
+      - PORT=7860
+      - WIKA_PHOTOS_DIR=/app/sample_photos
+      - WIKA_OUTPUTS_DIR=/app/outputs/live_qc_logs
+    volumes:
+      - ./outputs/live_qc_logs:/app/outputs/live_qc_logs
+    restart: unless-stopped

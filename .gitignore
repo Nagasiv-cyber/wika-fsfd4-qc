@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+.venv/
+outputs/
+data/
+checkpoints/wika_fsfd_qlora*
+checkpoints/wika_yolo11m_seg/
+checkpoints/wika_yolo11m_seg_v2/
+checkpoints/wika_yolo11m_seg_v3/
+checkpoints/wika_yolo11m_seg_v4/
+checkpoints/wika_yolo11m_seg_v5/
+checkpoints/wika_yolo11m_seg_v6/
+*.mp4
+*.zip
+*.log

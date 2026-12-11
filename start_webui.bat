@@ -1,0 +1,3 @@
+@echo off
+echo Starting LocateAnything-3B WIKA FSFD Inspector Web UI at http://localhost:7860 ...
+wsl -d Ubuntu-22.04 -- /home/adminstrator/eagle-env/bin/python /mnt/c/Users/Administrator/.gemini/antigravity/scratch/locateanything-inspector/web_app.py
