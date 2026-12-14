@@ -19,16 +19,59 @@ v3 Upgrades:
   5: front_plate         -> Stage 4 PASS (Silver WIKA FSFD 4 Front Rating Plate)
   6: cable_tie_tag       -> Auxiliary cable tie tag
 """
+import ast
 import math
 import os
 import time
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
-import torch
 from PIL import Image, ImageDraw, ImageFont
-from ultralytics import YOLO
+
+try:
+    import torch
+except ImportError:
+    torch = None
+
+try:
+    from ultralytics import YOLO
+except ImportError:
+    YOLO = None
+
+try:
+    import onnxruntime as ort
+except ImportError:
+    ort = None
+
+
+class _OnnxArrayShim:
+    """Minimal NumPy shim matching Ultralytics `.cpu().numpy()` & indexing API."""
+
+    def __init__(self, arr: np.ndarray) -> None:
+        self._arr = arr
+
+    def __len__(self) -> int:
+        return len(self._arr)
+
+    def __getitem__(self, idx: int) -> "_OnnxArrayShim":
+        return _OnnxArrayShim(self._arr[idx])
+
+    def cpu(self) -> "_OnnxArrayShim":
+        return self
+
+    def numpy(self) -> np.ndarray:
+        return self._arr
+
+
+class _OnnxBoxesShim:
+    def __init__(self, conf: _OnnxArrayShim, cls: _OnnxArrayShim) -> None:
+        self.conf = conf
+        self.cls = cls
+
+    def __len__(self) -> int:
+        return len(self.conf)
 
 SEG_CLASSES = [
     "flow_detector",
@@ -350,22 +393,195 @@ class WikaSegmentationEngine:
     ):
         if not os.path.isfile(weights_path):
             raise FileNotFoundError(f"Segmentation weights not found: {weights_path}")
+
+        self.weights_path = weights_path
+        self.imgsz = imgsz
+        self._is_onnx = weights_path.lower().endswith(".onnx")
+        self._stabilizer = TemporalMaskStabilizer()
+        self.model = None
+        self._ort_sess = None
+        self._ort_input_name = "images"
+
+        if self._is_onnx:
+            if ort is None:
+                raise ImportError("onnxruntime is required to load .onnx segmentation weights.")
+            self.device = "cpu"
+            so = ort.SessionOptions()
+            n_threads = int(os.environ.get("OMP_NUM_THREADS", "2"))
+            so.intra_op_num_threads = max(1, n_threads)
+            so.inter_op_num_threads = 1
+            so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+            self._ort_sess = ort.InferenceSession(
+                weights_path,
+                sess_options=so,
+                providers=["CPUExecutionProvider"],
+            )
+            in_meta = self._ort_sess.get_inputs()[0]
+            self._ort_input_name = in_meta.name
+            in_shape = in_meta.shape
+            onnx_hw = in_shape[2] if len(in_shape) >= 4 and isinstance(in_shape[2], int) else 416
+            self._infer_imgsz = int(onnx_hw)
+
+            meta_map = self._ort_sess.get_modelmeta().custom_metadata_map or {}
+            raw_names = meta_map.get("names")
+            if raw_names:
+                parsed = ast.literal_eval(raw_names)
+                self.class_names = {int(k): str(v) for k, v in parsed.items()}
+            else:
+                self.class_names = {i: name for i, name in enumerate(SEG_CLASSES)}
+
+            dummy = np.zeros((360, 480, 3), dtype=np.uint8)
+            self._predict_onnx_compat(dummy, iou_threshold=0.50, conf_threshold=0.14)
+            return
+
+        if YOLO is None or torch is None:
+            raise ImportError(
+                "PyTorch & ultralytics are required for .pt weights; use .onnx weights for CPU-only deployment."
+            )
         if str(device).startswith("cuda") and not torch.cuda.is_available():
             print(f"[seg_runtime] CUDA unavailable; falling back from {device} to cpu.", flush=True)
             device = "cpu"
-        self.weights_path = weights_path
         self.device = device
-        self.imgsz = imgsz
         default_infer = 640 if str(self.device) != "cpu" else 480
         self._infer_imgsz = int(os.environ.get("WIKA_SEG_IMGSZ", str(default_infer)))
         self.model = YOLO(weights_path)
         self.class_names = self.model.names  # dict {int: str}
-        self._stabilizer = TemporalMaskStabilizer()
 
         warm_shapes = ((360, 640), (480, 640), (640, 480)) if str(self.device) != "cpu" else ((360, 480),)
         for hw in warm_shapes:
             dummy = np.zeros((hw[0], hw[1], 3), dtype=np.uint8)
             self.model.predict(dummy, imgsz=self._infer_imgsz, device=self.device, retina_masks=True, verbose=False)
+
+    def _predict_onnx_compat(
+        self,
+        bgr: np.ndarray,
+        iou_threshold: float = 0.50,
+        conf_threshold: float = 0.14,
+    ) -> Any:
+        """Pure NumPy + OpenCV + ONNXRuntime YOLO-Seg inference & native mask decoder."""
+        h, w = bgr.shape[:2]
+        new_shape = self._infer_imgsz
+        r = min(new_shape / max(1, h), new_shape / max(1, w))
+        nw, nh = max(1, int(round(w * r))), max(1, int(round(h * r)))
+        dw, dh = (new_shape - nw) / 2.0, (new_shape - nh) / 2.0
+        top, bottom = int(round(dh - 0.1)), int(round(dh + 0.1))
+        left, right = int(round(dw - 0.1)), int(round(dw + 0.1))
+
+        resized = cv2.resize(bgr, (nw, nh), interpolation=cv2.INTER_LINEAR) if (w, h) != (nw, nh) else bgr
+        lb = cv2.copyMakeBorder(resized, top, bottom, left, right, cv2.BORDER_CONSTANT, value=(114, 114, 114))
+        if lb.shape[0] != new_shape or lb.shape[1] != new_shape:
+            lb = cv2.resize(lb, (new_shape, new_shape), interpolation=cv2.INTER_LINEAR)
+
+        rgb = cv2.cvtColor(lb, cv2.COLOR_BGR2RGB)
+        inp = np.ascontiguousarray(np.transpose(rgb, (2, 0, 1))[None, ...], dtype=np.float32) * np.float32(1.0 / 255.0)
+        preds, protos = self._ort_sess.run(None, {self._ort_input_name: inp})
+
+        nc = len(self.class_names)
+        nm = int(protos.shape[1])
+        mh, mw = int(protos.shape[2]), int(protos.shape[3])
+        p = preds[0].T
+        boxes_cxcywh = p[:, :4]
+        cls_scores = p[:, 4:4 + nc]
+        mask_coeffs = p[:, 4 + nc:4 + nc + nm]
+
+        cids = np.argmax(cls_scores, axis=1)
+        confs = cls_scores[np.arange(len(cids)), cids]
+        keep = confs >= float(conf_threshold)
+        if not np.any(keep):
+            return SimpleNamespace(boxes=None, masks=None)
+
+        boxes_cxcywh = boxes_cxcywh[keep]
+        confs = confs[keep]
+        cids = cids[keep]
+        mask_coeffs = mask_coeffs[keep]
+
+        x1_lb = boxes_cxcywh[:, 0] - boxes_cxcywh[:, 2] * 0.5
+        y1_lb = boxes_cxcywh[:, 1] - boxes_cxcywh[:, 3] * 0.5
+        x2_lb = boxes_cxcywh[:, 0] + boxes_cxcywh[:, 2] * 0.5
+        y2_lb = boxes_cxcywh[:, 1] + boxes_cxcywh[:, 3] * 0.5
+
+        off = cids.astype(np.float32) * 4096.0
+        boxes_for_nms = [
+            [
+                float(x1_lb[i] + off[i]),
+                float(y1_lb[i] + off[i]),
+                float(boxes_cxcywh[i, 2]),
+                float(boxes_cxcywh[i, 3]),
+            ]
+            for i in range(len(confs))
+        ]
+        idxs = cv2.dnn.NMSBoxes(boxes_for_nms, confs.tolist(), float(conf_threshold), float(iou_threshold))
+        idxs = np.asarray(idxs, dtype=np.int64).reshape(-1) if len(idxs) else np.empty((0,), dtype=np.int64)
+        if len(idxs) == 0:
+            return SimpleNamespace(boxes=None, masks=None)
+
+        idxs = idxs[np.argsort(-confs[idxs])[:30]]
+        protos_flat = protos[0].reshape(nm, mh * mw)
+        proto_logits = (mask_coeffs[idxs] @ protos_flat).reshape(-1, mh, mw)
+
+        sx = (r * mw) / float(new_shape)
+        sy = (r * mh) / float(new_shape)
+        tx0 = left * (mw / float(new_shape)) + 0.5 * sx - 0.5
+        ty0 = top * (mh / float(new_shape)) + 0.5 * sy - 0.5
+
+        sel_confs: List[float] = []
+        sel_cids: List[int] = []
+        masks_list: List[np.ndarray] = []
+        polys_xy: List[np.ndarray] = []
+
+        for k, i in enumerate(idxs):
+            bx1 = max(0, min(w - 1, int(math.floor((float(x1_lb[i]) - left) / r))))
+            by1 = max(0, min(h - 1, int(math.floor((float(y1_lb[i]) - top) / r))))
+            bx2 = max(bx1 + 1, min(w, int(math.ceil((float(x2_lb[i]) - left) / r))))
+            by2 = max(by1 + 1, min(h, int(math.ceil((float(y2_lb[i]) - top) / r))))
+            bw = bx2 - bx1
+            bh = by2 - by1
+
+            # Warp only inside the predicted box directly to native pixel resolution
+            m_inv = np.array(
+                [[sx, 0.0, tx0 + bx1 * sx], [0.0, sy, ty0 + by1 * sy]],
+                dtype=np.float32,
+            )
+            crop_logit = cv2.warpAffine(
+                proto_logits[k],
+                m_inv,
+                (bw, bh),
+                flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+                borderMode=cv2.BORDER_REPLICATE,
+            )
+            crop_prob = 1.0 / (1.0 + np.exp(-np.clip(crop_logit, -20.0, 20.0)))
+            bin_u8 = (crop_prob > 0.5).astype(np.uint8)
+            cnts, _ = cv2.findContours(bin_u8, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            if not cnts:
+                continue
+            largest = max(cnts, key=cv2.contourArea)
+            if len(largest) < 3 or cv2.contourArea(largest) < 4.0:
+                continue
+
+            full_mask = np.zeros((h, w), dtype=np.float32)
+            full_mask[by1:by2, bx1:bx2] = crop_prob
+
+            poly = largest.reshape(-1, 2).astype(np.float32)
+            poly[:, 0] += float(bx1)
+            poly[:, 1] += float(by1)
+
+            sel_confs.append(float(confs[i]))
+            sel_cids.append(int(cids[i]))
+            masks_list.append(full_mask)
+            polys_xy.append(poly)
+
+        if not masks_list:
+            return SimpleNamespace(boxes=None, masks=None)
+
+        boxes_ns = _OnnxBoxesShim(
+            conf=_OnnxArrayShim(np.asarray(sel_confs, dtype=np.float32)),
+            cls=_OnnxArrayShim(np.asarray(sel_cids, dtype=np.int64)),
+        )
+        masks_ns = SimpleNamespace(
+            data=_OnnxArrayShim(np.stack(masks_list, axis=0)),
+            xy=polys_xy,
+        )
+        return SimpleNamespace(boxes=boxes_ns, masks=masks_ns)
 
     def reset_stabilizer(self) -> None:
         self._stabilizer.reset()
@@ -397,12 +613,13 @@ class WikaSegmentationEngine:
     ) -> Dict:
         rgb_pil = image.convert("RGB")
         orig_w, orig_h = rgb_pil.size
+        cap_dim = max(960, self._infer_imgsz)
         max_dim = max(orig_w, orig_h)
-        if max_dim > self._infer_imgsz:
+        if max_dim > cap_dim:
             rgb_pil = rgb_pil.resize(
                 (
-                    max(32, int(round(orig_w * float(self._infer_imgsz) / max_dim))),
-                    max(32, int(round(orig_h * float(self._infer_imgsz) / max_dim))),
+                    max(32, int(round(orig_w * float(cap_dim) / max_dim))),
+                    max(32, int(round(orig_h * float(cap_dim) / max_dim))),
                 ),
                 Image.Resampling.BILINEAR,
             )
@@ -416,16 +633,19 @@ class WikaSegmentationEngine:
         allowed = set(categories) if categories else set(self.class_names.values())
         use_stab = True if stabilize is None else bool(stabilize)
 
-        # Native-resolution masks (`retina_masks=True`) avoid blocky 160x160 staircase contours
-        results = self.model.predict(
-            bgr,
-            imgsz=self._infer_imgsz,
-            conf=0.14,
-            iou=iou_threshold,
-            device=self.device,
-            retina_masks=True,
-            verbose=False,
-        )[0]
+        # Native-resolution masks (`retina_masks=True` or pure ONNX box-warp) avoid blocky contours
+        if self._is_onnx:
+            results = self._predict_onnx_compat(bgr, iou_threshold=iou_threshold, conf_threshold=0.14)
+        else:
+            results = self.model.predict(
+                bgr,
+                imgsz=self._infer_imgsz,
+                conf=0.14,
+                iou=iou_threshold,
+                device=self.device,
+                retina_masks=True,
+                verbose=False,
+            )[0]
 
         raw_items: List[Dict[str, Any]] = []
         low_pouch_hints: List[Dict[str, Any]] = []
@@ -467,7 +687,11 @@ class WikaSegmentationEngine:
                     continue
 
                 area_ratio = area_px / frame_area
-                min_area_r = 0.0012 if lbl in ("loose_allen_key", "cable_tie_tag") else 0.0040
+                min_area_r = (
+                    0.0012
+                    if lbl in ("loose_allen_key", "cable_tie_tag")
+                    else (0.020 if lbl == "allen_key_in_cover" else 0.0040)
+                )
                 max_area_r = 0.62 if lbl in ("allen_key_in_cover", "empty_cover_only") else 0.88
                 if area_ratio < min_area_r or area_ratio > max_area_r:
                     continue
@@ -740,6 +964,22 @@ def _is_near_flow_detector(pouch_poly: List[List[int]], fd_boxes: List[Tuple[int
     return False
 
 
+def _measure_yellow_sticker_ratio(bgr: Optional[np.ndarray], norm_polygon: List[List[int]]) -> float:
+    """Measure fraction of yellow CAUTION sticker pixels inside a pouch polygon."""
+    if bgr is None or not norm_polygon:
+        return 0.0
+    h, w = bgr.shape[:2]
+    pts = np.array([[int(round(px / 1000.0 * w)), int(round(py / 1000.0 * h))] for px, py in norm_polygon], dtype=np.int32)
+    x1, y1 = max(0, int(pts[:, 0].min())), max(0, int(pts[:, 1].min()))
+    x2, y2 = min(w, int(pts[:, 0].max())), min(h, int(pts[:, 1].max()))
+    if (x2 - x1) < 16 or (y2 - y1) < 16:
+        return 0.0
+    roi = bgr[y1:y2, x1:x2]
+    hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+    yel = (hsv[:, :, 1] > 85) & (hsv[:, :, 0] >= 12) & (hsv[:, :, 0] <= 42) & (hsv[:, :, 2] > 95)
+    return float(yel.mean())
+
+
 def _has_steel_shank_in_pouch(bgr: Optional[np.ndarray], poly: List[List[int]]) -> bool:
     ln_r, span_r = _measure_steel_shank_in_pouch(bgr, poly)
     return (ln_r >= 0.40 and span_r >= 0.45) or (ln_r >= 0.50)
@@ -794,21 +1034,23 @@ def _suppress_conflicting_pouch_masks(segments: List[Dict], bgr: Optional[np.nda
                 kept_pouches.append(best_emp)
         elif in_cov:
             best_in = max(in_cov, key=lambda s: s["confidence"])
-            # Guard small/medium standalone desk/hand pouches when empty_cover_only did not co-fire
-            if (
-                not near_kit
-                and bgr is not None
-                and best_in["confidence"] < 0.78
-                and float(best_in.get("area_ratio", 0.0)) <= 0.10
-                and not _has_steel_shank_in_pouch(bgr, best_in["norm_polygon"])
-            ):
-                demoted = dict(best_in)
-                demoted["label"] = "empty_cover_only"
-                demoted["class_name"] = "empty_cover_only"
-                demoted["friendly_name"] = FRIENDLY_NAMES["empty_cover_only"]
-                demoted["confidence"] = round(max(0.65, float(best_in["confidence"]) * 0.85), 3)
-                kept_pouches.append(demoted)
-                continue
+            # Guard small/medium standalone desk/hand pouches when empty_cover_only did not co-fire:
+            # - Tiny white-back pouches (area <= 6.8%, no yellow caution front) fail steel check even up to 86%
+            # - Larger pouches (<= 10%) without yellow caution sticker or steel shank fail below 78%
+            if not near_kit and bgr is not None:
+                ar = float(best_in.get("area_ratio", 0.0))
+                conf_v = float(best_in["confidence"])
+                yel_r = _measure_yellow_sticker_ratio(bgr, best_in["norm_polygon"]) if ar <= 0.10 else 0.0
+                tiny_desk_fp = ar <= 0.068 and conf_v < 0.86
+                med_white_fp = ar <= 0.10 and conf_v < 0.78 and yel_r < 0.15
+                if (tiny_desk_fp or med_white_fp) and not _has_steel_shank_in_pouch(bgr, best_in["norm_polygon"]):
+                    demoted = dict(best_in)
+                    demoted["label"] = "empty_cover_only"
+                    demoted["class_name"] = "empty_cover_only"
+                    demoted["friendly_name"] = FRIENDLY_NAMES["empty_cover_only"]
+                    demoted["confidence"] = round(max(0.65, conf_v * 0.85), 3)
+                    kept_pouches.append(demoted)
+                    continue
             kept_pouches.append(best_in)
         else:
             kept_pouches.append(max(cl, key=lambda s: s["confidence"]))

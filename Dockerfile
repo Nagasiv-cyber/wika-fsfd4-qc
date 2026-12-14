@@ -3,7 +3,9 @@ FROM python:3.10-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    OMP_NUM_THREADS=4 \
+    OMP_NUM_THREADS=2 \
+    OPENBLAS_NUM_THREADS=1 \
+    MALLOC_ARENA_MAX=2 \
     PORT=7860 \
     WIKA_PHOTOS_DIR=/app/sample_photos \
     WIKA_OUTPUTS_DIR=/app/outputs/live_qc_logs
@@ -22,11 +24,10 @@ WORKDIR /app
 
 COPY requirements.docker.txt /app/requirements.docker.txt
 RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch torchvision && \
     pip install --no-cache-dir -r /app/requirements.docker.txt
 
 COPY web_app.py seg_runtime.py guided_flow.py /app/
-COPY checkpoints/wika_yolo11m_seg_v7/ /app/checkpoints/wika_yolo11m_seg_v7/
+COPY checkpoints/wika_yolo11s_seg_v7/metrics.json checkpoints/wika_yolo11s_seg_v7/best_int8.onnx /app/checkpoints/wika_yolo11s_seg_v7/
 COPY sample_photos/ /app/sample_photos/
 
 RUN mkdir -p /app/outputs/live_qc_logs/guided_set_proofs /app/outputs/live_qc_logs/annotated_videos && \

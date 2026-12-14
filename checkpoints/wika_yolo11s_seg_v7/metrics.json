@@ -1,0 +1,67 @@
+{
+  "model": "YOLO11s-Seg v7-fast ONNX (Render 512MB CPU balanced)",
+  "version": "v7-small",
+  "imgsz_onnx": 416,
+  "onnx_size_mb": 40.43,
+  "int8_size_mb": 14.79,
+  "box_map50": 77.94,
+  "mask_map50": 78.56,
+  "mask_precision": 74.4,
+  "mask_recall": 78.11,
+  "primary_6class_mask_map50": 83.39,
+  "per_class": {
+    "flow_detector": {
+      "box_map50": 95.66,
+      "mask_precision": 87.05,
+      "mask_recall": 86.67,
+      "mask_map50": 93.3,
+      "mask_map50_95": 71.28
+    },
+    "allen_key_in_cover": {
+      "box_map50": 91.34,
+      "mask_precision": 91.43,
+      "mask_recall": 88.89,
+      "mask_map50": 91.6,
+      "mask_map50_95": 76.04
+    },
+    "empty_cover_only": {
+      "box_map50": 86.18,
+      "mask_precision": 52.14,
+      "mask_recall": 100.0,
+      "mask_map50": 86.18,
+      "mask_map50_95": 84.38
+    },
+    "loose_allen_key": {
+      "box_map50": 88.62,
+      "mask_precision": 68.35,
+      "mask_recall": 88.89,
+      "mask_map50": 88.62,
+      "mask_map50_95": 48.17
+    },
+    "manual": {
+      "box_map50": 73.1,
+      "mask_precision": 69.67,
+      "mask_recall": 68.96,
+      "mask_map50": 68.92,
+      "mask_map50_95": 48.33
+    },
+    "front_plate": {
+      "box_map50": 73.81,
+      "mask_precision": 87.84,
+      "mask_recall": 66.67,
+      "mask_map50": 71.7,
+      "mask_map50_95": 32.77
+    },
+    "cable_tie_tag": {
+      "box_map50": 36.85,
+      "mask_precision": 64.3,
+      "mask_recall": 46.67,
+      "mask_map50": 49.59,
+      "mask_map50_95": 12.06
+    }
+  },
+  "train_minutes": 5.2,
+  "peak_train_vram_reserved_gb": 3.04,
+  "onnx_path": "/mnt/c/Users/Administrator/.gemini/antigravity/scratch/locateanything-inspector/checkpoints/wika_yolo11s_seg_v7/best.onnx",
+  "created": "2026-12-11 22:32:36"
+}

@@ -24,7 +24,10 @@ import textwrap
 import threading
 from typing import Any, Dict, List, Optional
 
-import torch
+try:
+    import torch
+except ImportError:
+    torch = None
 import uvicorn
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
@@ -54,6 +57,9 @@ PHOTOS_DIR = (
     else (_WIN_PHOTOS if os.path.isdir(_WIN_PHOTOS) else _SAMPLE_PHOTOS)
 )
 SEG_V7_WEIGHTS = os.path.join(PROJECT_DIR, "checkpoints", "wika_yolo11m_seg_v7", "best.pt")
+SEG_V7_SMALL_INT8_ONNX = os.path.join(PROJECT_DIR, "checkpoints", "wika_yolo11s_seg_v7", "best_int8.onnx")
+SEG_V7_SMALL_ONNX = os.path.join(PROJECT_DIR, "checkpoints", "wika_yolo11s_seg_v7", "best.onnx")
+SEG_V7_NANO_ONNX = os.path.join(PROJECT_DIR, "checkpoints", "wika_yolo11n_seg_v7", "best.onnx")
 SEG_V6_WEIGHTS = os.path.join(PROJECT_DIR, "checkpoints", "wika_yolo11m_seg_v6", "best.pt")
 SEG_V5_WEIGHTS = os.path.join(PROJECT_DIR, "checkpoints", "wika_yolo11m_seg_v5", "best.pt")
 SEG_V4_WEIGHTS = os.path.join(PROJECT_DIR, "checkpoints", "wika_yolo11m_seg_v4", "best.pt")
@@ -61,6 +67,8 @@ SEG_V3_WEIGHTS = os.path.join(PROJECT_DIR, "checkpoints", "wika_yolo11m_seg_v3",
 SEG_V2_WEIGHTS = os.path.join(PROJECT_DIR, "checkpoints", "wika_yolo11m_seg_v2", "best.pt")
 SEG_V1_WEIGHTS = os.path.join(PROJECT_DIR, "checkpoints", "wika_yolo11m_seg", "best.pt")
 SEG_V7_METRICS = os.path.join(PROJECT_DIR, "checkpoints", "wika_yolo11m_seg_v7", "metrics.json")
+SEG_V7_SMALL_METRICS = os.path.join(PROJECT_DIR, "checkpoints", "wika_yolo11s_seg_v7", "metrics.json")
+SEG_V7_NANO_METRICS = os.path.join(PROJECT_DIR, "checkpoints", "wika_yolo11n_seg_v7", "metrics.json")
 SEG_V6_METRICS = os.path.join(PROJECT_DIR, "checkpoints", "wika_yolo11m_seg_v6", "metrics.json")
 SEG_V5_METRICS = os.path.join(PROJECT_DIR, "checkpoints", "wika_yolo11m_seg_v5", "metrics.json")
 SEG_V4_METRICS = os.path.join(PROJECT_DIR, "checkpoints", "wika_yolo11m_seg_v4", "metrics.json")
@@ -84,8 +92,24 @@ _GPU_LOCK = threading.Lock()
 _CSV_LOCK = threading.Lock()
 
 
+def _has_cuda() -> bool:
+    return bool(torch is not None and torch.cuda.is_available())
+
+
 def get_active_weights() -> str:
-    """Prefer v6 (strict empty-cover rejection + packed manual/pouch + smooth contours), falling back cleanly."""
+    """Use full GPU v7 (.pt) when CUDA is available; use ultra-fast PyTorch-free ONNX on CPU/Render."""
+    if _has_cuda() and os.path.isfile(SEG_V7_WEIGHTS):
+        return SEG_V7_WEIGHTS
+    if not _has_cuda():
+        env_onnx = os.environ.get("WIKA_ONNX_WEIGHTS", "").strip()
+        if env_onnx and os.path.isfile(env_onnx):
+            return env_onnx
+        if os.environ.get("WIKA_PREFER_FP32", "0") != "1" and os.path.isfile(SEG_V7_SMALL_INT8_ONNX):
+            return SEG_V7_SMALL_INT8_ONNX
+        if os.path.isfile(SEG_V7_SMALL_ONNX):
+            return SEG_V7_SMALL_ONNX
+        if os.path.isfile(SEG_V7_NANO_ONNX):
+            return SEG_V7_NANO_ONNX
     if os.path.isfile(SEG_V7_WEIGHTS):
         return SEG_V7_WEIGHTS
     if os.path.isfile(SEG_V6_WEIGHTS):
@@ -102,6 +126,10 @@ def get_active_weights() -> str:
 
 
 def _get_weights_version(wpath: str) -> str:
+    if wpath in (SEG_V7_SMALL_ONNX, SEG_V7_SMALL_INT8_ONNX):
+        return "v7-small-onnx"
+    if wpath == SEG_V7_NANO_ONNX:
+        return "v7-nano-onnx"
     if wpath == SEG_V7_WEIGHTS:
         return "v7"
     if wpath == SEG_V6_WEIGHTS:
@@ -118,7 +146,8 @@ def _get_weights_version(wpath: str) -> str:
 
 
 def _load_active_metrics() -> Optional[Dict[str, Any]]:
-    for mpath in (SEG_V7_METRICS, SEG_V6_METRICS, SEG_V5_METRICS, SEG_V4_METRICS, SEG_V3_METRICS, SEG_V2_METRICS):
+    active_m = os.path.join(os.path.dirname(get_active_weights()), "metrics.json")
+    for mpath in (active_m, SEG_V7_METRICS, SEG_V7_SMALL_METRICS, SEG_V7_NANO_METRICS, SEG_V6_METRICS, SEG_V5_METRICS, SEG_V4_METRICS, SEG_V3_METRICS, SEG_V2_METRICS):
         if os.path.isfile(mpath):
             try:
                 with open(mpath, "r", encoding="utf-8") as f:
@@ -132,7 +161,7 @@ def get_seg_engine() -> WikaSegmentationEngine:
     global _SEG_ENGINE
     wpath = get_active_weights()
     if _SEG_ENGINE is None or _SEG_ENGINE.weights_path != wpath:
-        dev = "cuda:0" if torch.cuda.is_available() else "cpu"
+        dev = "cuda:0" if _has_cuda() else "cpu"
         _SEG_ENGINE = WikaSegmentationEngine(wpath, device=dev, imgsz=832)
     return _SEG_ENGINE
 
@@ -347,9 +376,9 @@ def api_health():
         "classes": list(eng.class_names.values()) if eng is not None else SEG_CLASSES,
         "num_classes": len(eng.class_names) if eng is not None else len(SEG_CLASSES),
         "device": eng.device if eng is not None else None,
-        "cuda_available": torch.cuda.is_available(),
-        "gpu_name": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU (Cloud Container)",
-        "device_mode": "cuda" if torch.cuda.is_available() else "cpu",
+        "cuda_available": _has_cuda(),
+        "gpu_name": torch.cuda.get_device_name(0) if _has_cuda() else "CPU ONNX Runtime (512MB Optimized)",
+        "device_mode": "cuda" if _has_cuda() else "cpu",
         "port": PORT,
         "photos_dir": PHOTOS_DIR,
         "pwa_enabled": True,
@@ -374,7 +403,7 @@ def api_meta():
         )
     seg_metrics = _load_active_metrics()
 
-    gpu_name = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU (Cloud Container)"
+    gpu_name = torch.cuda.get_device_name(0) if _has_cuda() else "CPU ONNX Runtime (512MB Optimized)"
 
     recent_sets = []
     approved_count = 0
@@ -1577,7 +1606,8 @@ function isValidStage1Candidate(seg) {
 
 function isValidStage2Candidate(seg, empSeg, looseSeg) {
   if (!seg) return false;
-  if ((seg.confidence || 0) < STAGE2_MIN_CONF) return false;
+  const minS2 = (META && META.device_mode === 'cpu') ? 0.50 : STAGE2_MIN_CONF;
+  if ((seg.confidence || 0) < minS2) return false;
   if (empSeg && empSeg.confidence >= seg.confidence + DEFECT_MARGIN) return false;
   if (looseSeg && looseSeg.confidence >= seg.confidence + DEFECT_MARGIN) return false;
   return true;
@@ -2583,9 +2613,10 @@ async function processGuidedStateMachine(segments, videoEl) {
     return;
   }
 
-  // Stage-1 & Stage-2 stricter dwell lock (>= 4 frames & >= 0.55s) vs Stages 3..4 (>= 3 frames & >= 0.45s)
-  const reqFrames = currentStage === 1 ? STAGE1_MIN_LOCK_FRAMES : (currentStage === 2 ? STAGE2_MIN_LOCK_FRAMES : MIN_LOCK_FRAMES);
-  const reqDwell = currentStage === 1 ? STAGE1_DWELL_SEC : (currentStage === 2 ? STAGE2_DWELL_SEC : DWELL_SEC);
+  // Stage-1 & Stage-2 stricter dwell lock on GPU; crisp 2-frame lock in CPU/mobile mode
+  const cpuFast = Boolean(META && META.device_mode === 'cpu');
+  const reqFrames = cpuFast ? 2 : (currentStage === 1 ? STAGE1_MIN_LOCK_FRAMES : (currentStage === 2 ? STAGE2_MIN_LOCK_FRAMES : MIN_LOCK_FRAMES));
+  const reqDwell = cpuFast ? 0.30 : (currentStage === 1 ? STAGE1_DWELL_SEC : (currentStage === 2 ? STAGE2_DWELL_SEC : DWELL_SEC));
   if (holdStartSec === null) holdStartSec = clk;
   holdFrames++;
   const progress = Math.min(1, Math.min(holdFrames / reqFrames, (clk - holdStartSec) / reqDwell) * 0.5 + Math.max(holdFrames / reqFrames, (clk - holdStartSec) / reqDwell) * 0.5);
@@ -2895,12 +2926,15 @@ async function pumpFrame(videoEl) {
   try {
     const vw = videoEl.videoWidth;
     const vh = videoEl.videoHeight;
-    const sc = Math.min(1.0, 640.0 / Math.max(vw, vh));
+    const cpuFast = Boolean(META && META.device_mode === 'cpu');
+    const maxDim = cpuFast ? 416.0 : 640.0;
+    const jpgQual = cpuFast ? 0.72 : 0.84;
+    const sc = Math.min(1.0, maxDim / Math.max(vw, vh));
     offscreen.width = Math.round(vw * sc);
     offscreen.height = Math.round(vh * sc);
     offscreen.getContext('2d').drawImage(videoEl, 0, 0, offscreen.width, offscreen.height);
 
-    const blob = await new Promise(res => offscreen.toBlob(res, 'image/jpeg', 0.84));
+    const blob = await new Promise(res => offscreen.toBlob(res, 'image/jpeg', jpgQual));
     if (!blob) {
       if (sendReset && reqEpoch === streamEpoch) pendingStreamReset = true;
       return;

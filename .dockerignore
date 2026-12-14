@@ -14,6 +14,10 @@ checkpoints/wika_yolo11m_seg_v3/
 checkpoints/wika_yolo11m_seg_v4/
 checkpoints/wika_yolo11m_seg_v5/
 checkpoints/wika_yolo11m_seg_v6/
+checkpoints/wika_yolo11m_seg_v7/
+checkpoints/wika_yolo11n_seg_v7/
+checkpoints/wika_yolo11s_seg_v7/*.pt
+checkpoints/wika_yolo11s_seg_v7/best.onnx
 *.mp4
 *.zip
 *.log
