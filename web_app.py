@@ -2,8 +2,8 @@
 web_app.py - 30-Second 4-Stage Guided Pure Image Segmentation QC Station (WIKA FSFD 4).
 Runs on http://localhost:7860 inside WSL2 eagle-env (RTX 3050 6GB).
 
-Guided Sequential Employee Flow (30.0s Max Window, Pure Pixel-Mask Segmentation — NO Boxes):
-  Stage 1/4: Approve Flow Detector (`flow_detector`) -> Starts 30.0s Max Countdown Timer
+Guided Sequential Employee Flow (40.0s Max Window, Pure Pixel-Mask Segmentation — NO Boxes):
+  Stage 1/4: Approve Flow Detector (`flow_detector`) -> Starts 40.0s Max Countdown Timer
   Stage 2/4: Verify Allen Key is IN Cover (`allen_key_in_cover`)
              - Explicitly flags & blocks `empty_cover_only` ("Empty Cover — No Allen Key!")
              - Explicitly flags & blocks `loose_allen_key` ("Loose Allen Key — Not in Cover!")
@@ -85,7 +85,7 @@ PORT = int(os.environ.get("PORT", "7860"))
 
 FONT_BOLD_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 
-app = FastAPI(title="WIKA FSFD 4 · 30s 4-Stage Pure Image Segmentation QC Station")
+app = FastAPI(title="WIKA FSFD 4 · 40s 4-Stage Pure Image Segmentation QC Station")
 
 _SEG_ENGINE: Optional[WikaSegmentationEngine] = None
 _GPU_LOCK = threading.Lock()
@@ -264,7 +264,7 @@ def build_4stage_proof_sheet(
     else:
         short_str = ", ".join(missing_short) if missing_short else "Unverified Items"
         top_line = f"{set_id} \u00b7 REJECTED \u2014 MISSING: {short_str} ({elapsed_sec:.1f}s / {MAX_WINDOW_SEC:.1f}s)"
-        tag = "30.0s TIMEOUT EXCEEDED" if status == "TIMEOUT_REJECTED" else f"MISSING {len(missing_short)} OF 4 REQUIRED ITEMS"
+        tag = f"{MAX_WINDOW_SEC:.1f}s TIMEOUT EXCEEDED" if status == "TIMEOUT_REJECTED" else f"MISSING {len(missing_short)} OF 4 REQUIRED ITEMS"
         sub_line = f"{tag} \u00b7 {now_str}"
 
     hfont = _load_font(17 if len(top_line) <= 78 else 15)
@@ -382,7 +382,7 @@ def api_health():
         "port": PORT,
         "photos_dir": PHOTOS_DIR,
         "pwa_enabled": True,
-        "max_window_sec": 30.0,
+        "max_window_sec": MAX_WINDOW_SEC,
         "mode": "pure_segmentation_no_boxes",
         "smooth_bezier_canvas": True,
         "guided_focus_filter_default": True,
@@ -813,7 +813,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 <link rel="manifest" href="/manifest.webmanifest" />
 <link rel="icon" type="image/png" href="/icon-192.png" />
 <link rel="apple-touch-icon" href="/icon-192.png" />
-<title>WIKA FSFD 4 · 30s 4-Stage Guided Image Segmentation QC</title>
+<title>WIKA FSFD 4 · 40s 4-Stage Guided Image Segmentation QC</title>
 <style>
   :root {
     --bg: #080b12;
@@ -1235,7 +1235,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 <div id="guidedHud" class="guided-hud">
   <div class="hud-left">
     <div id="hudHeadline" class="hud-title">
-      🟡 GUIDED CHECK — STAGE 1/4 — SHOW FLOW DETECTOR TO START 30s CHECK (SET-001)
+      🟡 GUIDED CHECK — STAGE 1/4 — SHOW FLOW DETECTOR TO START 40s CHECK (SET-001)
     </div>
     <div class="stage-pills">
       <div id="pill1" class="stage-pill active">👉 1. FLOW DETECTOR</div>
@@ -1245,7 +1245,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     </div>
     <div class="timer-row">
       <div class="timer-track"><div id="timerFill" class="timer-fill"></div></div>
-      <div id="timerLabel" class="timer-label">⏱ 0.0s / 30.0s</div>
+      <div id="timerLabel" class="timer-label">⏱ 0.0s / 40.0s</div>
     </div>
   </div>
   <div class="hud-right">
@@ -1301,10 +1301,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
     </div>
 
     <div class="card">
-      <h2>2. Guided 30s Flow &amp; Voice Controls</h2>
+      <h2>2. Guided 40s Flow &amp; Voice Controls</h2>
       <label>Inspection Workflow Mode</label>
       <select id="workflowMode" onchange="resetGuidedSet()">
-        <option value="guided">🎯 4-Stage Sequential Guided Check (30.0s Max)</option>
+        <option value="guided">🎯 4-Stage Sequential Guided Check (40.0s Max)</option>
         <option value="free">🔬 Free-Explore All Segmentation Masks</option>
       </select>
 
@@ -1331,7 +1331,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
         <button class="btn red" onclick="finishAndReportMissing()" title="Finish set now and report all missing items">🏁 Finish &amp; Report Missing</button>
       </div>
       <div class="btn-row" style="margin-top:8px;">
-        <button class="btn sec" onclick="resetNowClicked()">🔄 Restart Current Set (30s)</button>
+        <button class="btn sec" onclick="resetNowClicked()">🔄 Restart Current Set (40s)</button>
       </div>
       <div id="gpuTelemetry" style="font-size:0.76rem;color:var(--muted);margin-top:10px;">
         Pure Image Segmentation (Contour Masks Only · No Bounding Boxes)
@@ -1341,7 +1341,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     <div class="card">
       <h2>4-Stage Sequence &amp; Missing-Items Rules</h2>
       <div style="font-size:0.79rem;color:var(--muted);line-height:1.55;">
-        1️⃣ <b>Flow Detector:</b> Locks &amp; starts the <b>30.0s</b> timer (or click <b>⏭ Skip Missing Stage</b> to start timer &amp; continue).<br/>
+        1️⃣ <b>Flow Detector:</b> Locks &amp; starts the <b>40.0s</b> timer (or click <b>⏭ Skip Missing Stage</b> to start timer &amp; continue).<br/>
         2️⃣ <b>Allen Key in Cover:</b> Must be <i>inside</i> cover pouch — empty cover or loose key is <b>BLOCKED</b> &amp; remembered if missing.<br/>
         3️⃣ <b>WIKA Manual:</b> Show operating instructions booklet.<br/>
         4️⃣ <b>Front Plate:</b> Show silver WIKA FSFD 4 rating plate.<br/>
@@ -1353,7 +1353,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <!-- RIGHT VIEWPORT, MISSING SUMMARY & 4-STAGE LOCKED PROOFS -->
   <div>
     <div id="liveAlert" class="alert-bar alert-info">
-      <span id="alertMsg">Start Live QC Set Camera — Show 1. Flow Detector to begin 30.0s guided check.</span>
+      <span id="alertMsg">Start Live QC Set Camera — Show 1. Flow Detector to begin 40.0s guided check.</span>
       <span id="latencyBadge" style="font-size:0.8rem;opacity:0.9;white-space:nowrap;">—</span>
     </div>
 
@@ -1398,7 +1398,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
           <div id="emptyPrompt" style="color:var(--muted);text-align:center;padding:40px 24px;">
             <div style="font-size:2.2rem;margin-bottom:8px;">🎯</div>
             <b>Pure Image Segmentation Guided Station</b><br/>
-            Click <b>▶ Start Live QC Set Camera</b> on the left. Show each of the 4 items one-by-one within <b>30.0 seconds</b>!<br/>
+            Click <b>▶ Start Live QC Set Camera</b> on the left. Show each of the 4 items one-by-one within <b>40.0 seconds</b>!<br/>
             <span style="font-size:0.82rem;">At the end of every check, any missing items are displayed and announced aloud.</span>
           </div>
         </div>
@@ -1453,13 +1453,13 @@ HTML_PAGE = r"""<!DOCTYPE html>
 </div>
 
 <script>
-// ===== 30-second 4-stage guided pure-segmentation station (mirrors guided_flow.py) =====
-const MAX_WINDOW_SEC = 30.0;
+// ===== 40-second 4-stage guided pure-segmentation station (mirrors guided_flow.py) =====
+const MAX_WINDOW_SEC = 40.0;
 const WARN_REMAINING_SEC = 8.0;       // bar turns orange/red + pulses under 8s
 const MIN_LOCK_FRAMES = 3;            // consecutive confident frames (Stages 2..4)
 const DWELL_SEC = 0.45;               // ...held at least this long (Stages 2..4)
-const STAGE1_MIN_LOCK_FRAMES = 4;     // stricter consecutive frames to lock Stage 1 & start 30.0s clock
-const STAGE1_DWELL_SEC = 0.55;        // stricter dwell (s) to lock Stage 1 & start 30.0s clock
+const STAGE1_MIN_LOCK_FRAMES = 4;     // stricter consecutive frames to lock Stage 1 & start 40.0s clock
+const STAGE1_DWELL_SEC = 0.55;        // stricter dwell (s) to lock Stage 1 & start 40.0s clock
 const STAGE1_MIN_CONF = 0.58;         // solid flow_detector confidence required to start Stage 1
 const STAGE1_MIN_AREA_RATIO = 0.025;  // >= 2.5% frame area required to start Stage 1
 const STAGE2_MIN_LOCK_FRAMES = 4;     // strict frames required to approve Stage 2 Allen key in cover
@@ -1514,7 +1514,7 @@ let setNumber = 1;
 let approvedSets = 0;
 let setsCompletedInVideo = 0;
 let currentStage = 1;          // 1..4 active, 5 = APPROVED summary, 0 = REJECTED / MISSING summary
-let timerStartSec = null;      // clock seconds when Stage 1 locked or skipped (starts 30.0s window)
+let timerStartSec = null;      // clock seconds when Stage 1 locked or skipped (starts 40.0s window)
 let finalElapsed = null;
 let finalTimedOut = false;
 let holdFrames = 0;
@@ -1669,7 +1669,7 @@ function toggleAutoAdvanceSets() {
     } else {
       autoResetArmed = false;
       $('resultSub').textContent =
-        `${currentSetId()} (${(finalElapsed || 0).toFixed(1)}s / 30.0s) \u00b7 held cleanly \u2014 click \u25b6 Start Next Set or press Space / Enter`;
+        `${currentSetId()} (${(finalElapsed || 0).toFixed(1)}s / 40.0s) \u00b7 held cleanly \u2014 click \u25b6 Start Next Set or press Space / Enter`;
     }
   }
 }
@@ -1897,7 +1897,7 @@ function resetGuidedSet(requireClear = false) {
   } else if (!stage1Armed) {
     setAlert('info', `Clear previous set from camera view (0/${requiredClearFrames} empty frames) to arm ${currentSetId()}\u2026`);
   } else {
-    setAlert('info', `STAGE 1/4 (${currentSetId()}): Show 1. FLOW DETECTOR steadily to start the 30.0s check.`);
+    setAlert('info', `STAGE 1/4 (${currentSetId()}): Show 1. FLOW DETECTOR steadily to start the 40.0s check.`);
   }
 }
 
@@ -1911,7 +1911,7 @@ function updateOperatorButtons() {
   $('operatorBar').style.display = 'flex';
   if (free) {
     $('operatorHint').textContent =
-      '\ud83d\udd2c Free-Explore Mode active \u2014 rendering all detected segmentation masks without 30.0s timer.';
+      '\ud83d\udd2c Free-Explore Mode active \u2014 rendering all detected segmentation masks without 40.0s timer.';
   } else if (activeGuided) {
     $('operatorHint').textContent =
       `Active ${currentSetId()} (Stage ${currentStage}/4): Skip current item if missing, or finish now to announce missing items.`;
@@ -1948,7 +1948,7 @@ function replayVideo() {
   fv.play();
 }
 
-// Operator control 1: Skip current missing stage (starting 30.0s timer if Stage 1!)
+// Operator control 1: Skip current missing stage (starting 40.0s timer if Stage 1!)
 async function skipCurrentStage() {
   if (isFree() || finalizingSet || currentStage < 1 || currentStage > 4) return;
   const idx = currentStage - 1;
@@ -1985,7 +1985,7 @@ async function skipCurrentStage() {
     updateOperatorButtons();
     updateHudPills();
     renderStageSlots();
-    const timerNote = idx === 0 ? ' (30.0s timer STARTED)' : '';
+    const timerNote = idx === 0 ? ' (40.0s timer STARTED)' : '';
     setAlert(
       'warn',
       `\u23ed Stage ${idx + 1} ${STAGE_SHORT[idx]} marked MISSING (${info.reason})${timerNote}. Now show ${STAGE_TITLES[currentStage - 1]}.`
@@ -2023,7 +2023,7 @@ function updateHudPills() {
   if (currentStage >= 1 && currentStage <= 4) {
     hud.className = timerStartSec !== null ? 'guided-hud state-active' : 'guided-hud';
     const actionTxt = (currentStage === 1 && timerStartSec === null)
-      ? `SHOW 1. FLOW DETECTOR TO START 30.0s CHECK (${currentSetId()})`
+      ? `SHOW 1. FLOW DETECTOR TO START 40.0s CHECK (${currentSetId()})`
       : `SHOW ${PILL_NAMES[currentStage - 1].toUpperCase()} (${currentSetId()})`;
     hl.textContent = `\ud83d\udfe1 GUIDED CHECK \u2014 STAGE ${currentStage}/4 \u2014 ${actionTxt}`;
   } else if (currentStage === 5) {
@@ -2546,7 +2546,7 @@ async function processGuidedStateMachine(segments, videoEl) {
       clearFramesSeen++;
       if (clearFramesSeen >= requiredClearFrames) {
         stage1Armed = true;
-        setAlert('info', `STAGE 1/4 (${currentSetId()}): Desk cleared \u2014 show 1. FLOW DETECTOR steadily to start 30.0s check.`);
+        setAlert('info', `STAGE 1/4 (${currentSetId()}): Desk cleared \u2014 show 1. FLOW DETECTOR steadily to start 40.0s check.`);
       } else {
         setAlert('info', `\ud83e\uddf9 Clear previous set from camera view (${clearFramesSeen}/${requiredClearFrames} empty frames) to arm ${currentSetId()}\u2026`);
       }
@@ -2603,7 +2603,7 @@ async function processGuidedStateMachine(segments, videoEl) {
     holdStartSec = null;
     if (!activeWarnPair) {
       const hints = [
-        'Show 1. FLOW DETECTOR steadily (\u226558% conf) to start the 30.0s check (or click \u23ed Skip Missing Stage)',
+        'Show 1. FLOW DETECTOR steadily (\u226558% conf) to start the 40.0s check (or click \u23ed Skip Missing Stage)',
         'STAGE 2/4: Show ALLEN KEY IN COVER inside camera view...',
         'STAGE 3/4: Show WIKA OPERATING MANUAL inside camera view...',
         'STAGE 4/4: Tilt the Flow Detector to show the SILVER FRONT RATING PLATE...'
@@ -2630,7 +2630,7 @@ async function processGuidedStateMachine(segments, videoEl) {
     lockStage(0, cand, [], videoEl);
     currentStage = 2;
     playTone(784, 0.12);
-    setAlert('ok', '\u2705 Stage 1 Flow Detector approved \u2014 30.0s timer STARTED. Now show 2. ALLEN KEY IN COVER.');
+    setAlert('ok', '\u2705 Stage 1 Flow Detector approved \u2014 40.0s timer STARTED. Now show 2. ALLEN KEY IN COVER.');
   } else if (idx === 1) {
     const extra = (!guidedFocusFilterEnabled && by['cable_tie_tag']) ? [by['cable_tie_tag']] : [];
     const sp = lockStage(1, cand, extra, videoEl);
@@ -2710,7 +2710,7 @@ async function finalizeGuidedSet({ reason = 'complete', timedOut = false, elapse
     approvedSets++;
     $('approvedCounter').textContent = approvedSets;
     spokenText = 'Set approved. Nothing missing.';
-    headerText = `\u2705 SET APPROVED (${elapsed.toFixed(1)}s / 30.0s) \u2014 ALL 4 ITEMS VERIFIED (NOTHING MISSING)`;
+    headerText = `\u2705 SET APPROVED (${elapsed.toFixed(1)}s / 40.0s) \u2014 ALL 4 ITEMS VERIFIED (NOTHING MISSING)`;
     finalSummary = `${sid}: ${headerText}`;
     $('hudHeadline').textContent = `${sid} \u00b7 ${headerText}`;
     setAlert('ok', `${sid} \u00b7 ${headerText}`);
@@ -2722,8 +2722,8 @@ async function finalizeGuidedSet({ reason = 'complete', timedOut = false, elapse
     const shortJoin = missingShort.join(', ');
     headerText = `\u274c SET REJECTED \u2014 MISSING (${missingCount} OF 4): ${shortJoin}`;
     const fullDiagJoin = missingItems.map(m => m.diagnostic).join('; ');
-    finalSummary = `${sid} ${status} (${elapsed.toFixed(1)}s / 30.0s) \u2014 MISSING (${missingCount} OF 4): ${fullDiagJoin}`;
-    $('hudHeadline').textContent = `${sid} \u00b7 ${headerText} (${elapsed.toFixed(1)}s / 30.0s)`;
+    finalSummary = `${sid} ${status} (${elapsed.toFixed(1)}s / 40.0s) \u2014 MISSING (${missingCount} OF 4): ${fullDiagJoin}`;
+    $('hudHeadline').textContent = `${sid} \u00b7 ${headerText} (${elapsed.toFixed(1)}s / 40.0s)`;
     setAlert('warn', `${sid} \u00b7 ${headerText} \u2014 ${fullDiagJoin}`);
     playTone(220, 0.35);
   }
@@ -2771,13 +2771,13 @@ function renderFinalResultSummary({ sid, approved, timedOut, elapsed, headerText
   ov.className = approved ? 'result-overlay' : 'result-overlay fail';
   $('resultBadge').textContent = approved
     ? `${sid} \u00b7 FINAL RESULT \u2014 NOTHING MISSING`
-    : (timedOut ? `${sid} \u00b7 30.0s TIMEOUT \u2014 FINAL RESULT \u2014 MISSING ITEMS` : `${sid} \u00b7 FINAL RESULT \u2014 MISSING ITEMS`);
+    : (timedOut ? `${sid} \u00b7 40.0s TIMEOUT \u2014 FINAL RESULT \u2014 MISSING ITEMS` : `${sid} \u00b7 FINAL RESULT \u2014 MISSING ITEMS`);
   $('resultTitle').textContent = headerText;
   $('resultChecklist').innerHTML = rowsHtml.join('');
   $('resultAnnounced').textContent = announceLine;
   $('resultSub').textContent = autoResetArmed
-    ? `${sid} (${elapsed.toFixed(1)}s / 30.0s) \u00b7 auto-advancing in ${(approved ? CELEBRATE_MS : MISSING_HOLD_MS) / 1000}s (requires 4 clear frames)`
-    : `${sid} (${elapsed.toFixed(1)}s / 30.0s) \u00b7 held cleanly \u2014 click \u25b6 Start Next Set or press Space / Enter`;
+    ? `${sid} (${elapsed.toFixed(1)}s / 40.0s) \u00b7 auto-advancing in ${(approved ? CELEBRATE_MS : MISSING_HOLD_MS) / 1000}s (requires 4 clear frames)`
+    : `${sid} (${elapsed.toFixed(1)}s / 40.0s) \u00b7 held cleanly \u2014 click \u25b6 Start Next Set or press Space / Enter`;
   ov.style.display = 'flex';
 
   // 2) Persistent Final Summary Card (remains readable even after overlay closes)
@@ -2841,7 +2841,7 @@ function renderSetsGallery() {
       <a href="${item.proof_url}" target="_blank"><img src="${item.proof_url}" alt="${escapeHtml(item.set_id)}" /></a>
       <div class="meta">
         <div style="color:${ok ? '#34d399' : '#f87171'};font-weight:800;">
-          ${ok ? '\u2705' : '\u274c'} ${escapeHtml(item.set_id)} \u00b7 ${escapeHtml(item.status)} (${escapeHtml(item.elapsed_sec)}s / 30.0s)
+          ${ok ? '\u2705' : '\u274c'} ${escapeHtml(item.set_id)} \u00b7 ${escapeHtml(item.status)} (${escapeHtml(item.elapsed_sec)}s / 40.0s)
         </div>
         ${badgeHtml}
       </div>`;
@@ -2863,7 +2863,7 @@ function masterRenderLoop(rafTs) {
     fill.className = 'timer-fill'; fill.style.width = '100%';
     lbl.className = 'timer-label';
     lbl.textContent = stage1Armed
-      ? '\u23f1 0.0s / 30.0s \u2014 starts when Stage 1 locks (\u22654 steady frames)'
+      ? '\u23f1 0.0s / 40.0s \u2014 starts when Stage 1 locks (\u22654 steady frames)'
       : `\u23f1 Waiting for clear view (${clearFramesSeen}/${requiredClearFrames} empty frames)`;
   } else if (currentStage >= 1 && currentStage <= 4 && timerStartSec !== null) {
     const elapsed = Math.max(0, clockSec() - timerStartSec);
@@ -2872,19 +2872,19 @@ function masterRenderLoop(rafTs) {
     fill.className = warn ? 'timer-fill warn' : 'timer-fill';
     fill.style.width = `${(rem / MAX_WINDOW_SEC) * 100}%`;
     lbl.className = warn ? 'timer-label warn' : 'timer-label';
-    lbl.textContent = `\u23f1 ${elapsed.toFixed(1)}s / 30.0s \u00b7 ${rem.toFixed(1)}s left`;
+    lbl.textContent = `\u23f1 ${elapsed.toFixed(1)}s / 40.0s \u00b7 ${rem.toFixed(1)}s left`;
     if (elapsed > MAX_WINDOW_SEC && !finalizingSet) {
       finalizeGuidedSet({ reason: 'timeout', timedOut: true, elapsedOverride: elapsed });
     }
   } else if (currentStage === 5) {
     fill.className = 'timer-fill'; fill.style.width = `${Math.max(0, (1 - (finalElapsed || 0) / MAX_WINDOW_SEC)) * 100}%`;
-    lbl.className = 'timer-label'; lbl.textContent = `\u2705 ${(finalElapsed || 0).toFixed(1)}s / 30.0s \u2014 APPROVED (NOTHING MISSING)`;
+    lbl.className = 'timer-label'; lbl.textContent = `\u2705 ${(finalElapsed || 0).toFixed(1)}s / 40.0s \u2014 APPROVED (NOTHING MISSING)`;
   } else {
     fill.className = 'timer-fill dead'; fill.style.width = '0%';
     lbl.className = 'timer-label dead';
     const mc = lastVerdict ? lastVerdict.missingCount : 0;
     lbl.textContent = finalTimedOut
-      ? `\u26d4 30.0s TIMEOUT \u2014 MISSING ${mc} OF 4 ITEMS`
+      ? `\u26d4 40.0s TIMEOUT \u2014 MISSING ${mc} OF 4 ITEMS`
       : `\u274c SET REJECTED \u2014 MISSING ${mc} OF 4 ITEMS`;
   }
 
@@ -2893,7 +2893,7 @@ function masterRenderLoop(rafTs) {
     if (autoResetArmed && autoAdvanceSets) {
       const remSec = Math.max(0, (cooldownUntil - nowMs) / 1000.0);
       $('resultSub').textContent =
-        `${currentSetId()} (${(finalElapsed || 0).toFixed(1)}s / 30.0s) \u00b7 auto-advancing in ${remSec.toFixed(1)}s (or click \u25b6 Start Next Set)`;
+        `${currentSetId()} (${(finalElapsed || 0).toFixed(1)}s / 40.0s) \u00b7 auto-advancing in ${remSec.toFixed(1)}s (or click \u25b6 Start Next Set)`;
       if (nowMs >= cooldownUntil) advanceToNextSet(true);
     }
   }
@@ -3221,7 +3221,7 @@ def pwa_icon_512():
 @app.get("/manifest.webmanifest")
 def pwa_manifest():
     manifest = {
-        "name": "WIKA FSFD 4 · 30s 4-Stage Guided Segmentation QC",
+        "name": "WIKA FSFD 4 · 40s 4-Stage Guided Segmentation QC",
         "short_name": "WIKA QC",
         "description": "Real-time 30-second 4-stage pure image segmentation quality inspection station.",
         "start_url": "/",

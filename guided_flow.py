@@ -5,19 +5,19 @@ including explicit end-of-check "What Is Missing" diagnostics and spoken announc
 Shared by the CLI scripts (detect_parts.py / detect_video.py) and web_app.py. The browser UI
 in web_app.py mirrors the identical state machine and missing-item messages in JavaScript.
 
-  Stage 1/4: flow_detector        -> locking (or skipping) starts the 30.0s countdown
+  Stage 1/4: flow_detector        -> locking (or skipping) starts the 40.0s countdown
   Stage 2/4: allen_key_in_cover   -> BLOCKED by empty_cover_only / loose_allen_key
   Stage 3/4: manual
   Stage 4/4: front_plate          -> prompt if flow_detector visible without front_plate
 """
 from typing import Dict, List, Optional, Sequence, Tuple
 
-MAX_WINDOW_SEC = 30.0
+MAX_WINDOW_SEC = 40.0
 WARN_REMAINING_SEC = 8.0
 MIN_LOCK_FRAMES = 3          # consecutive confident frames (Stages 2..4)
 DWELL_SEC = 0.45             # ...held for at least this long (Stages 2..4)
-STAGE1_MIN_LOCK_FRAMES = 4   # stricter consecutive steady frames to start 30.0s clock on Stage 1
-STAGE1_DWELL_SEC = 0.55      # stricter dwell (seconds) to lock Stage 1 and start 30.0s timer
+STAGE1_MIN_LOCK_FRAMES = 4   # stricter consecutive steady frames to start 40.0s clock on Stage 1
+STAGE1_DWELL_SEC = 0.55      # stricter dwell (seconds) to lock Stage 1 and start 40.0s timer
 STAGE1_MIN_CONF = 0.58       # solid flow_detector confidence required to start Stage 1
 STAGE1_MIN_AREA_RATIO = 0.025  # minimum mask area ratio (2.5% of frame) required to start Stage 1
 DEFECT_MARGIN = 0.15         # a defect class must beat the pass class by this much to block
