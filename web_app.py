@@ -813,14 +813,14 @@ HTML_PAGE = r"""<!DOCTYPE html>
 <link rel="manifest" href="/manifest.webmanifest" />
 <link rel="icon" type="image/png" href="/icon-192.png" />
 <link rel="apple-touch-icon" href="/icon-192.png" />
-<title>WIKA FSFD 4 · QC Inspector</title>
+<title>WIKA FSFD 4 · Cinema Camera QC</title>
 <style>
   :root {
-    --bg: #090d16;
-    --panel: #111827;
-    --panel-2: #172033;
-    --border: rgba(148, 163, 184, 0.16);
-    --text: #f1f5f9;
+    --bg: #000000;
+    --glass: rgba(15, 23, 42, 0.72);
+    --glass-strong: rgba(11, 17, 30, 0.90);
+    --border: rgba(148, 163, 184, 0.22);
+    --text: #f8fafc;
     --muted: #94a3b8;
     --pass: #10b981;
     --amber: #f59e0b;
@@ -829,38 +829,92 @@ HTML_PAGE = r"""<!DOCTYPE html>
     --accent: #2563eb;
   }
   * { box-sizing: border-box; }
-  body {
+  html, body {
     margin: 0;
-    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    padding: 0;
+    height: 100%;
     background: var(--bg);
     color: var(--text);
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    overflow: hidden;
     -webkit-font-smoothing: antialiased;
   }
 
-  /* MINIMAL TOP HUD */
+  /* FULLSCREEN EDGE-TO-EDGE CAMERA CANVAS */
+  .cinema-shell {
+    position: relative;
+    width: 100vw;
+    height: 100dvh;
+    background: #000;
+    overflow: hidden;
+  }
+  .stage-wrap {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    background: #000;
+    overflow: hidden;
+  }
+  .video-box {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+  }
+  #liveVideo, #fileVideo, #photoImg {
+    display: block;
+    max-width: 100%;
+    max-height: 100%;
+    width: auto;
+    height: auto;
+    object-fit: contain;
+  }
+  #overlayCanvas {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+  }
+
+  /* FLOATING TOP GLASSMORPHIC HUD */
   .guided-hud {
+    position: absolute;
+    top: 12px;
+    left: 14px;
+    right: 14px;
+    z-index: 20;
     display: flex;
     justify-content: space-between;
     align-items: center;
-    gap: 16px;
-    padding: 14px 22px;
-    background: rgba(17, 24, 39, 0.92);
-    backdrop-filter: blur(10px);
-    border-bottom: 1px solid var(--border);
-    position: sticky;
-    top: 0;
-    z-index: 20;
+    gap: 12px;
+    pointer-events: none;
   }
-  .guided-hud.state-active { border-bottom-color: rgba(245, 158, 11, 0.65); }
-  .guided-hud.state-pass { border-bottom-color: rgba(16, 185, 129, 0.7); background: rgba(6, 78, 59, 0.35); }
-  .guided-hud.state-fail { border-bottom-color: rgba(239, 68, 68, 0.7); background: rgba(127, 29, 29, 0.32); }
+  .hud-left {
+    flex: 1;
+    min-width: 0;
+    max-width: 780px;
+    background: var(--glass);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    padding: 10px 14px;
+    pointer-events: auto;
+  }
+  .guided-hud.state-active .hud-left { border-color: rgba(245, 158, 11, 0.55); }
+  .guided-hud.state-pass .hud-left { border-color: rgba(16, 185, 129, 0.7); background: rgba(6, 78, 59, 0.72); }
+  .guided-hud.state-fail .hud-left { border-color: rgba(239, 68, 68, 0.75); background: rgba(127, 29, 29, 0.75); }
 
-  .hud-left { flex: 1; min-width: 0; }
   .hud-title {
-    font-size: 0.92rem;
+    font-size: 0.84rem;
     font-weight: 700;
     color: #fbbf24;
-    margin-bottom: 8px;
+    margin-bottom: 6px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -868,30 +922,29 @@ HTML_PAGE = r"""<!DOCTYPE html>
   .guided-hud.state-pass .hud-title { color: #6ee7b7; }
   .guided-hud.state-fail .hud-title { color: #fecaca; }
 
-  .stage-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; }
+  .stage-pills { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 7px; }
   .stage-pill {
-    padding: 5px 11px;
+    padding: 3px 9px;
     border-radius: 999px;
-    font-size: 0.76rem;
+    font-size: 0.71rem;
     font-weight: 600;
-    background: var(--panel-2);
+    background: rgba(15, 23, 42, 0.65);
     border: 1px solid var(--border);
     color: var(--muted);
-    transition: all 0.18s ease;
   }
-  .stage-pill.active { background: rgba(245, 158, 11, 0.16); border-color: #fbbf24; color: #fde68a; }
-  .stage-pill.done { background: rgba(16, 185, 129, 0.16); border-color: #10b981; color: #6ee7b7; }
-  .stage-pill.failed { background: rgba(239, 68, 68, 0.2); border-color: #ef4444; color: #fecaca; }
-  .stage-pill.blocked { background: rgba(239, 68, 68, 0.26); border-color: #ef4444; color: #fecaca; animation: pulseBar 0.55s infinite alternate; }
+  .stage-pill.active { background: rgba(245, 158, 11, 0.24); border-color: #fbbf24; color: #fde68a; }
+  .stage-pill.done { background: rgba(16, 185, 129, 0.24); border-color: #10b981; color: #6ee7b7; }
+  .stage-pill.failed { background: rgba(239, 68, 68, 0.26); border-color: #ef4444; color: #fecaca; }
+  .stage-pill.blocked { background: rgba(239, 68, 68, 0.35); border-color: #ef4444; color: #fecaca; animation: pulseBar 0.5s infinite alternate; }
 
-  .timer-row { display: flex; align-items: center; gap: 10px; }
-  .timer-track { flex: 1; height: 6px; background: rgba(148, 163, 184, 0.16); border-radius: 999px; overflow: hidden; }
+  .timer-row { display: flex; align-items: center; gap: 8px; }
+  .timer-track { flex: 1; height: 5px; background: rgba(255, 255, 255, 0.14); border-radius: 999px; overflow: hidden; }
   .timer-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #10b981, #38bdf8); transition: width 0.08s linear; }
   .timer-fill.warn { background: linear-gradient(90deg, #f59e0b, #ef4444); animation: pulseBar 0.7s infinite alternate; }
   .timer-fill.dead { background: #ef4444; }
   @keyframes pulseBar { from { opacity: 1; } to { opacity: 0.55; } }
   .timer-label {
-    font-size: 0.8rem;
+    font-size: 0.74rem;
     font-weight: 700;
     color: #93c5fd;
     font-variant-numeric: tabular-nums;
@@ -900,491 +953,491 @@ HTML_PAGE = r"""<!DOCTYPE html>
   .timer-label.warn { color: #fbbf24; }
   .timer-label.dead { color: #fca5a5; }
 
-  .hud-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
-  .reset-btn {
-    background: var(--panel-2);
+  .hud-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    pointer-events: auto;
+    flex-shrink: 0;
+  }
+  .hud-icon-btn {
+    background: var(--glass);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
     color: var(--text);
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    padding: 8px 12px;
-    font-weight: 600;
-    font-size: 0.78rem;
-    cursor: pointer;
-    line-height: 1.25;
-  }
-  .reset-btn:hover { border-color: #ef4444; color: #fecaca; }
-  .approved-box {
-    background: rgba(16, 185, 129, 0.1);
-    border: 1px solid rgba(16, 185, 129, 0.35);
-    border-radius: 10px;
-    padding: 6px 12px;
-    text-align: center;
-    min-width: 78px;
-  }
-  .approved-num { font-size: 1.25rem; font-weight: 800; color: #34d399; line-height: 1.1; }
-  .approved-lbl { font-size: 0.63rem; font-weight: 700; color: var(--muted); letter-spacing: 0.05em; }
-
-  /* MAIN LAYOUT */
-  .layout {
-    display: grid;
-    grid-template-columns: 320px 1fr;
-    gap: 16px;
-    padding: 16px 22px 28px;
-    max-width: 1480px;
-    margin: 0 auto;
-    align-items: start;
-  }
-  .sidebar-col { display: flex; flex-direction: column; gap: 14px; }
-  .main-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-
-  @media (max-width: 960px) {
-    .guided-hud { flex-direction: column; align-items: stretch; padding: 12px 14px; gap: 10px; }
-    .hud-right { justify-content: flex-end; }
-    .layout { grid-template-columns: 1fr; padding: 12px 12px 24px; gap: 12px; }
-    .main-col { order: -1; }
-  }
-
-  .card {
-    background: var(--panel);
     border: 1px solid var(--border);
     border-radius: 14px;
-    padding: 14px;
-  }
-  .card h2 {
-    margin: 0 0 10px 0;
-    font-size: 0.78rem;
+    padding: 10px 13px;
+    font-size: 0.85rem;
     font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--muted);
-  }
-
-  .tabs {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 4px;
-    padding: 4px;
-    background: var(--bg);
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    margin-bottom: 12px;
-  }
-  .tab-btn {
-    background: transparent;
-    border: none;
-    color: var(--muted);
-    padding: 7px 6px;
-    border-radius: 7px;
-    font-size: 0.78rem;
-    font-weight: 600;
     cursor: pointer;
-    transition: 0.15s;
+    line-height: 1;
   }
-  .tab-btn.active { background: var(--accent); color: #fff; }
+  .hud-icon-btn:hover { border-color: rgba(255, 255, 255, 0.45); }
+  .approved-box {
+    background: var(--glass);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid rgba(16, 185, 129, 0.45);
+    border-radius: 14px;
+    padding: 6px 11px;
+    text-align: center;
+    min-width: 62px;
+  }
+  .approved-num { font-size: 1.1rem; font-weight: 800; color: #34d399; line-height: 1; }
+  .approved-lbl { font-size: 0.58rem; font-weight: 700; color: var(--muted); letter-spacing: 0.05em; margin-top: 2px; }
 
-  label { display: block; font-size: 0.76rem; color: var(--muted); margin: 10px 0 4px; font-weight: 600; }
-  select, input[type="range"] {
-    width: 100%;
-    background: var(--panel-2);
-    color: var(--text);
-    border: 1px solid var(--border);
-    border-radius: 9px;
-    padding: 8px 10px;
-    font-size: 0.82rem;
+  /* FLOATING STATUS / LATENCY PILL */
+  .alert-bar {
+    position: absolute;
+    top: 108px;
+    left: 14px;
+    z-index: 18;
+    max-width: min(560px, calc(100vw - 28px));
+    padding: 6px 12px;
+    border-radius: 999px;
+    font-size: 0.76rem;
+    font-weight: 600;
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    pointer-events: none;
   }
-  .btn-row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  #alertMsg { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .alert-info { background: rgba(15, 23, 42, 0.68); border: 1px solid rgba(56, 189, 248, 0.35); color: #bae6fd; }
+  .alert-warn { background: rgba(127, 29, 29, 0.82); border: 1px solid rgba(239, 68, 68, 0.65); color: #fecaca; }
+  .alert-ok { background: rgba(6, 78, 59, 0.82); border: 1px solid rgba(16, 185, 129, 0.65); color: #a7f3d0; }
+
+  .defect-banner {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    top: 148px;
+    z-index: 19;
+    padding: 8px 16px;
+    border-radius: 999px;
+    font-weight: 700;
+    font-size: 0.86rem;
+    text-align: center;
+    pointer-events: none;
+    background: rgba(185, 28, 28, 0.92);
+    border: 1px solid #fecaca;
+    color: #fff;
+    max-width: 92vw;
+  }
+  .defect-banner.hint { background: rgba(180, 83, 9, 0.92); border-color: #fde68a; }
+
+  /* FLOATING BOTTOM PROOF CHIPS + ACTION DOCK */
+  .bottom-hud {
+    position: absolute;
+    bottom: 14px;
+    left: 14px;
+    right: 14px;
+    z-index: 20;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 12px;
+    flex-wrap: wrap;
+    pointer-events: none;
+  }
+  .stage-thumbs {
+    display: flex;
+    gap: 7px;
+    pointer-events: auto;
+  }
+  .stage-slot {
+    width: 78px;
+    height: 62px;
+    background: var(--glass);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    position: relative;
+  }
+  .stage-slot.locked { border-color: #10b981; background: rgba(6, 78, 59, 0.65); }
+  .stage-slot.blocked { border-color: #ef4444; background: rgba(127, 29, 29, 0.65); }
+  .stage-slot.missing { border-color: #ef4444; background: rgba(127, 29, 29, 0.78); }
+  .stage-slot img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0.85; }
+  .stage-slot .cap {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: rgba(0, 0, 0, 0.68);
+    font-size: 0.62rem;
+    font-weight: 700;
+    padding: 2px 3px;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .stage-slot.locked .cap { color: #6ee7b7; }
+  .stage-slot.missing .cap { color: #fecaca; }
+  .stage-slot .meta { display: none; }
+  .miss-badge { font-size: 0.62rem; font-weight: 800; color: #fecaca; }
+
+  .operator-action-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    background: var(--glass);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    pointer-events: auto;
+    margin-left: auto;
+  }
+  .operator-action-bar .hint { display: none; }
+  .operator-btns { display: flex; gap: 7px; align-items: center; flex-wrap: wrap; }
+
   .btn {
-    flex: 1;
     background: var(--accent);
     color: #fff;
     border: 1px solid transparent;
-    border-radius: 10px;
-    padding: 10px 14px;
-    font-size: 0.84rem;
-    font-weight: 600;
+    border-radius: 999px;
+    padding: 9px 15px;
+    font-size: 0.82rem;
+    font-weight: 700;
     cursor: pointer;
-    transition: filter 0.15s, background 0.15s;
+    white-space: nowrap;
   }
-  .btn:hover { filter: brightness(1.08); }
+  .btn:hover { filter: brightness(1.1); }
   .btn:disabled { opacity: 0.45; cursor: not-allowed; }
   .btn.green { background: #059669; }
   .btn.amber { background: #d97706; }
   .btn.red { background: #dc2626; }
-  .btn.sec { background: var(--panel-2); border-color: var(--border); color: var(--text); }
-  .btn.voice-on { background: rgba(16, 185, 129, 0.14); border-color: rgba(16, 185, 129, 0.5); color: #6ee7b7; }
-  .btn.voice-off { background: var(--panel-2); border-color: var(--border); color: var(--muted); }
+  .btn.sec { background: rgba(30, 41, 59, 0.85); border-color: var(--border); color: var(--text); }
+  .btn.voice-on { background: rgba(16, 185, 129, 0.2); border-color: rgba(16, 185, 129, 0.55); color: #6ee7b7; }
+  .btn.voice-off { background: rgba(30, 41, 59, 0.85); border-color: var(--border); color: var(--muted); }
 
-  /* COLLAPSIBLE SETTINGS */
-  details.settings-box > summary {
-    list-style: none;
-    cursor: pointer;
-    font-size: 0.82rem;
-    font-weight: 600;
-    color: var(--text);
+  /* SLIDE-OVER SETTINGS / INPUT / PROOFS DRAWER */
+  .drawer-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    background: rgba(0, 0, 0, 0.55);
+    display: none;
+  }
+  .drawer-backdrop.open { display: block; }
+  .drawer {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(380px, 92vw);
+    z-index: 50;
+    background: var(--glass-strong);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border-left: 1px solid var(--border);
+    padding: 18px 16px 28px;
+    overflow-y: auto;
+    transform: translateX(105%);
+    transition: transform 0.22s ease;
+  }
+  .drawer.open { transform: translateX(0); }
+  .drawer-hdr {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    margin-bottom: 14px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--border);
   }
-  details.settings-box > summary::-webkit-details-marker { display: none; }
-  details.settings-box[open] > summary { margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
-
-  /* STATUS & ACTION BAR */
-  .alert-bar {
-    padding: 10px 14px;
-    border-radius: 11px;
-    font-weight: 600;
-    font-size: 0.85rem;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 10px;
-  }
-  #alertMsg { flex: 1; min-width: 0; line-height: 1.3; }
-  .alert-info { background: rgba(56, 189, 248, 0.1); border: 1px solid rgba(56, 189, 248, 0.35); color: #bae6fd; }
-  .alert-warn { background: rgba(239, 68, 68, 0.15); border: 1px solid rgba(239, 68, 68, 0.5); color: #fecaca; }
-  .alert-ok { background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.5); color: #a7f3d0; }
-
-  .operator-action-bar {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px;
-    padding: 8px 12px;
-    background: var(--panel);
-    border: 1px solid var(--border);
-    border-radius: 11px;
-  }
-  .operator-action-bar .hint { font-size: 0.77rem; color: var(--muted); flex: 1; min-width: 180px; }
-  .operator-btns { display: flex; gap: 8px; flex-wrap: wrap; }
-
-  /* VIEWPORT */
-  .stage-wrap {
-    position: relative;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    background: #050810;
+  .drawer-hdr h2 { margin: 0; font-size: 0.95rem; font-weight: 700; }
+  .card {
+    background: rgba(23, 32, 51, 0.65);
     border: 1px solid var(--border);
     border-radius: 14px;
-    min-height: 440px;
-    overflow: hidden;
+    padding: 13px;
+    margin-bottom: 12px;
   }
-  @media (max-width: 640px) { .stage-wrap { min-height: 320px; } }
-  .video-box { position: relative; display: inline-block; max-width: 100%; max-height: 500px; }
-  #liveVideo, #fileVideo { display: block; max-width: 100%; max-height: 500px; border-radius: 8px; }
-  #overlayCanvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
-  #photoImg { max-width: 100%; max-height: 500px; border-radius: 8px; object-fit: contain; }
+  .card h3 {
+    margin: 0 0 9px;
+    font-size: 0.74rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+  }
+  .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; background: #090d16; border-radius: 10px; margin-bottom: 10px; }
+  .tab-btn { background: transparent; border: none; color: var(--muted); padding: 7px 4px; border-radius: 7px; font-size: 0.77rem; font-weight: 600; cursor: pointer; }
+  .tab-btn.active { background: var(--accent); color: #fff; }
+  label { display: block; font-size: 0.75rem; color: var(--muted); margin: 9px 0 4px; font-weight: 600; }
+  select, input[type="range"] { width: 100%; background: #0f172a; color: var(--text); border: 1px solid var(--border); border-radius: 9px; padding: 8px 10px; font-size: 0.82rem; }
+  .btn-row { display: flex; gap: 8px; margin-top: 9px; flex-wrap: wrap; }
+  .btn-row .btn { flex: 1; border-radius: 10px; }
 
-  .defect-banner {
-    position: absolute; left: 12px; right: 12px; top: 12px; z-index: 5; padding: 9px 14px;
-    border-radius: 10px; font-weight: 700; font-size: 0.9rem; text-align: center; pointer-events: none;
-    background: rgba(185, 28, 28, 0.92); border: 1px solid #fecaca; color: #fff;
-  }
-  .defect-banner.hint { background: rgba(180, 83, 9, 0.92); border-color: #fde68a; }
+  .sample-list { max-height: 165px; overflow-y: auto; border: 1px solid var(--border); border-radius: 9px; background: #0f172a; }
+  .sample-item { padding: 7px 10px; font-size: 0.76rem; border-bottom: 1px solid rgba(255,255,255,0.05); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sample-item:hover { background: rgba(56, 189, 248, 0.16); }
 
   /* END-OF-SET OVERLAY */
   .result-overlay {
-    position: absolute; inset: 0; z-index: 6; display: none; flex-direction: column; align-items: center;
-    justify-content: center; gap: 10px; padding: 18px 20px; text-align: center; color: #fff;
-    background: rgba(6, 78, 59, 0.94);
+    position: absolute;
+    inset: 0;
+    z-index: 30;
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 20px;
+    text-align: center;
+    color: #fff;
+    background: rgba(6, 78, 59, 0.92);
+    backdrop-filter: blur(10px);
     overflow-y: auto;
   }
-  .result-overlay.fail { background: rgba(88, 14, 20, 0.95); }
-  .result-badge {
-    font-size: 0.72rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase;
-    padding: 4px 12px; border-radius: 999px; background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.3);
-  }
-  .result-title { font-size: 1.15rem; font-weight: 800; line-height: 1.3; max-width: 720px; }
-  .result-checklist {
-    width: 100%; max-width: 640px; text-align: left; background: rgba(8, 11, 18, 0.55);
-    border: 1px solid rgba(255,255,255,0.18); border-radius: 12px; padding: 8px 10px;
-    display: flex; flex-direction: column; gap: 5px;
-  }
-  .chk-row {
-    font-size: 0.84rem; font-weight: 600; padding: 6px 10px; border-radius: 8px;
-    display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  }
-  .chk-row.ok { background: rgba(16, 185, 129, 0.18); color: #a7f3d0; }
+  .result-overlay.fail { background: rgba(88, 14, 20, 0.93); }
+  .result-badge { font-size: 0.72rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; padding: 4px 12px; border-radius: 999px; background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.3); }
+  .result-title { font-size: 1.15rem; font-weight: 800; max-width: 680px; }
+  .result-checklist { width: 100%; max-width: 560px; text-align: left; background: rgba(8, 11, 18, 0.55); border: 1px solid rgba(255,255,255,0.18); border-radius: 12px; padding: 8px 10px; display: flex; flex-direction: column; gap: 5px; }
+  .chk-row { font-size: 0.83rem; font-weight: 600; padding: 6px 10px; border-radius: 8px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .chk-row.ok { background: rgba(16, 185, 129, 0.2); color: #a7f3d0; }
   .chk-row.miss { background: rgba(239, 68, 68, 0.25); color: #fecaca; }
-  .announced-line {
-    font-size: 0.82rem; font-weight: 600; color: #fde68a; background: rgba(0, 0, 0, 0.38);
-    padding: 6px 12px; border-radius: 999px; max-width: 720px;
-  }
-  .result-overlay .sub { font-size: 0.8rem; opacity: 0.88; }
+  .announced-line { font-size: 0.8rem; font-weight: 600; color: #fde68a; background: rgba(0, 0, 0, 0.38); padding: 6px 12px; border-radius: 999px; max-width: 680px; }
+  .result-overlay .sub { font-size: 0.78rem; opacity: 0.88; }
   .result-overlay-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
-  .result-overlay button {
-    pointer-events: auto; padding: 9px 18px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.65);
-    background: var(--accent); color: #fff; font-weight: 700; font-size: 0.86rem; cursor: pointer;
-  }
+  .result-overlay button { pointer-events: auto; padding: 10px 18px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.65); background: var(--accent); color: #fff; font-weight: 700; font-size: 0.85rem; cursor: pointer; }
   .result-overlay button.sec-overlay-btn { background: rgba(15, 23, 42, 0.78); }
 
-  /* 4-STAGE PROOF STRIP */
-  .stage-thumbs {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 10px;
-    margin-top: 12px;
-  }
-  @media (max-width: 640px) { .stage-thumbs { grid-template-columns: repeat(2, 1fr); } }
-  .stage-slot {
-    background: var(--panel-2);
-    border: 1px dashed var(--border);
-    border-radius: 10px;
-    overflow: hidden;
-    text-align: center;
-    min-height: 118px;
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-  }
-  .stage-slot.locked { border: 1px solid rgba(16, 185, 129, 0.7); background: rgba(16, 185, 129, 0.08); }
-  .stage-slot.blocked { border: 1px solid rgba(239, 68, 68, 0.7); background: rgba(239, 68, 68, 0.12); }
-  .stage-slot.missing { border: 1px solid #ef4444; background: rgba(127, 29, 29, 0.28); }
-  .stage-slot img { width: 100%; height: 76px; object-fit: cover; display: block; }
-  .stage-slot .cap { font-size: 0.72rem; font-weight: 700; padding: 5px 6px 3px; color: var(--muted); }
-  .stage-slot.locked .cap { color: #34d399; }
-  .stage-slot.missing .cap { color: #fecaca; }
-  .stage-slot .meta { font-size: 0.68rem; font-weight: 600; color: #7dd3fc; padding: 0 6px 6px; }
-  .stage-slot.missing .meta { color: #fca5a5; }
-  .miss-badge {
-    display: inline-block; margin: 8px auto 2px; padding: 3px 8px; border-radius: 999px;
-    background: #dc2626; color: #fff; font-size: 0.68rem; font-weight: 800;
-  }
+  .final-summary-card { display: none; border-radius: 12px; padding: 10px 12px; border: 1px solid var(--border); margin-bottom: 12px; }
+  .final-summary-card.pass { display: block; background: rgba(6, 78, 59, 0.35); border-color: rgba(16, 185, 129, 0.6); }
+  .final-summary-card.fail { display: block; background: rgba(127, 29, 29, 0.35); border-color: rgba(239, 68, 68, 0.6); }
+  .final-summary-hdr { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 0.84rem; font-weight: 700; margin-bottom: 6px; }
+  .final-summary-grid { display: grid; grid-template-columns: 1fr; gap: 4px; margin-bottom: 6px; }
 
-  /* SUMMARY + AUDIT LOGS */
-  .final-summary-card { display: none; border-radius: 12px; padding: 12px 14px; border: 1px solid var(--border); }
-  .final-summary-card.pass { display: block; background: rgba(6, 78, 59, 0.28); border-color: rgba(16, 185, 129, 0.6); }
-  .final-summary-card.fail { display: block; background: rgba(127, 29, 29, 0.3); border-color: rgba(239, 68, 68, 0.6); }
-  .final-summary-hdr { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 0.92rem; font-weight: 800; margin-bottom: 8px; }
-  .final-summary-card.pass .final-summary-hdr { color: #6ee7b7; }
-  .final-summary-card.fail .final-summary-hdr { color: #fecaca; }
-  .final-summary-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-bottom: 6px; }
-  @media (max-width: 720px) { .final-summary-grid { grid-template-columns: 1fr; } }
-
-  .sample-list { max-height: 170px; overflow-y: auto; border: 1px solid var(--border); border-radius: 9px; background: var(--panel-2); }
-  .sample-item { padding: 7px 10px; font-size: 0.77rem; border-bottom: 1px solid rgba(255,255,255,0.04); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .sample-item:hover { background: rgba(56, 189, 248, 0.14); }
-  .log-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; margin-top: 10px; }
-  .log-card { background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; font-size: 0.74rem; }
+  .log-grid { display: grid; grid-template-columns: 1fr; gap: 8px; margin-top: 8px; }
+  .log-card { background: #0f172a; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; font-size: 0.72rem; }
   .log-card.rejected { border-color: rgba(239, 68, 68, 0.65); }
   .log-card.approved { border-color: rgba(16, 185, 129, 0.55); }
-  .log-card img { width: 100%; height: 125px; object-fit: cover; display: block; }
-  .log-card .meta { padding: 8px 10px; }
-  .log-missing-pill { margin-top: 4px; padding: 3px 6px; border-radius: 6px; font-weight: 600; font-size: 0.7rem; background: rgba(220, 38, 38, 0.22); color: #fecaca; }
-  .log-ok-pill { margin-top: 4px; padding: 3px 6px; border-radius: 6px; font-weight: 600; font-size: 0.7rem; background: rgba(16, 185, 129, 0.16); color: #a7f3d0; }
+  .log-card img { width: 100%; height: 110px; object-fit: cover; display: block; }
+  .log-card .meta { padding: 7px 9px; }
+  .log-missing-pill { margin-top: 4px; padding: 3px 6px; border-radius: 6px; font-weight: 600; font-size: 0.68rem; background: rgba(220, 38, 38, 0.22); color: #fecaca; }
+  .log-ok-pill { margin-top: 4px; padding: 3px 6px; border-radius: 6px; font-weight: 600; font-size: 0.68rem; background: rgba(16, 185, 129, 0.16); color: #a7f3d0; }
+
+  @media (max-width: 640px) {
+    .guided-hud { top: 8px; left: 8px; right: 8px; gap: 8px; }
+    .hud-left { padding: 8px 10px; border-radius: 14px; }
+    .alert-bar { top: 104px; left: 8px; font-size: 0.72rem; }
+    .bottom-hud { bottom: 10px; left: 8px; right: 8px; gap: 8px; }
+    .stage-slot { width: 64px; height: 50px; }
+    .operator-action-bar { width: 100%; justify-content: center; }
+    .btn { padding: 8px 12px; font-size: 0.78rem; }
+  }
 </style>
 </head>
 <body>
 
-<!-- MINIMAL TOP GUIDED HUD -->
-<div id="guidedHud" class="guided-hud">
-  <div class="hud-left">
-    <div id="hudHeadline" class="hud-title">
-      Stage 1/4 · Show Flow Detector to start 40.0s check (SET-001)
+<div class="cinema-shell">
+  <!-- FULLSCREEN EDGE-TO-EDGE CAMERA / MEDIA VIEWPORT -->
+  <div id="stageWrap" class="stage-wrap">
+    <div id="defectBanner" class="defect-banner" style="display:none;"></div>
+
+    <div id="resultOverlay" class="result-overlay">
+      <div id="resultBadge" class="result-badge">RESULT</div>
+      <div id="resultTitle" class="result-title"></div>
+      <div id="resultChecklist" class="result-checklist"></div>
+      <div id="resultAnnounced" class="announced-line"></div>
+      <div id="resultSub" class="sub"></div>
+      <div class="result-overlay-actions">
+        <button id="btnStartNextOverlay" onclick="resetNowClicked()">▶ Start Next Set</button>
+        <button id="btnDismissOverlay" class="sec-overlay-btn" onclick="dismissResultOverlay()">View Feed</button>
+      </div>
     </div>
-    <div class="stage-pills">
-      <div id="pill1" class="stage-pill active">1. Flow Detector</div>
-      <div id="pill2" class="stage-pill">2. Allen Key (In Cover)</div>
-      <div id="pill3" class="stage-pill">3. WIKA Manual</div>
-      <div id="pill4" class="stage-pill">4. Front Plate</div>
-    </div>
-    <div class="timer-row">
-      <div class="timer-track"><div id="timerFill" class="timer-fill"></div></div>
-      <div id="timerLabel" class="timer-label">⏱ 0.0s / 40.0s</div>
+
+    <div class="video-box">
+      <video id="liveVideo" autoplay playsinline muted style="display:none;"></video>
+      <video id="fileVideo" controls playsinline style="display:none;"></video>
+      <canvas id="overlayCanvas" style="display:none;"></canvas>
+      <img id="photoImg" style="display:none;" alt="segmented photo" />
+      <div id="emptyPrompt" style="color:var(--muted);text-align:center;padding:30px 24px;max-width:400px;">
+        <div style="font-size:1.2rem;font-weight:800;color:var(--text);margin-bottom:8px;">WIKA FSFD 4 · Cinema QC</div>
+        <div style="font-size:0.86rem;line-height:1.5;margin-bottom:18px;">
+          Edge-to-edge 4-stage inspection (<b>40.0s</b> window).<br/>
+          Tap below to start your camera.
+        </div>
+        <button class="btn green" style="padding:12px 26px;font-size:0.92rem;" onclick="startLiveCamera()">▶ Start Camera</button>
+      </div>
     </div>
   </div>
-  <div class="hud-right">
-    <button id="btnInstallPwa" class="reset-btn" style="display:none;color:#7dd3fc;border-color:rgba(56,189,248,0.5);" onclick="installPwaApp()">Install App</button>
-    <button class="reset-btn" onclick="resetNowClicked()" title="Reset current set">Reset Set</button>
-    <div class="approved-box">
-      <div id="approvedCounter" class="approved-num">0</div>
-      <div class="approved-lbl">APPROVED</div>
+
+  <!-- FLOATING TOP GLASSMORPHIC HUD -->
+  <div id="guidedHud" class="guided-hud">
+    <div class="hud-left">
+      <div id="hudHeadline" class="hud-title">
+        Stage 1/4 · Show Flow Detector · 40.0s (SET-001)
+      </div>
+      <div class="stage-pills">
+        <div id="pill1" class="stage-pill active">1. Detector</div>
+        <div id="pill2" class="stage-pill">2. Allen Key</div>
+        <div id="pill3" class="stage-pill">3. Manual</div>
+        <div id="pill4" class="stage-pill">4. Plate</div>
+      </div>
+      <div class="timer-row">
+        <div class="timer-track"><div id="timerFill" class="timer-fill"></div></div>
+        <div id="timerLabel" class="timer-label">⏱ 0.0s / 40.0s</div>
+      </div>
+    </div>
+
+    <div class="hud-right">
+      <button id="btnInstallPwa" class="hud-icon-btn" style="display:none;color:#7dd3fc;" onclick="installPwaApp()" title="Install App">📲</button>
+      <button class="hud-icon-btn" onclick="resetNowClicked()" title="Reset Set">↻</button>
+      <button class="hud-icon-btn" onclick="toggleDrawer(true)" title="Input, Settings & Proofs">⚙</button>
+      <div class="approved-box">
+        <div id="approvedCounter" class="approved-num">0</div>
+        <div class="approved-lbl">OK SETS</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- FLOATING STATUS / LATENCY PILL -->
+  <div id="liveAlert" class="alert-bar alert-info">
+    <span id="alertMsg">Tap Start Camera and show Flow Detector</span>
+    <span id="latencyBadge" style="opacity:0.85;white-space:nowrap;">—</span>
+  </div>
+
+  <!-- FLOATING BOTTOM PROOF CHIPS & ACTION DOCK -->
+  <div class="bottom-hud">
+    <div class="stage-thumbs">
+      <div id="slot1" class="stage-slot">
+        <div style="font-size:0.7rem;color:var(--muted);">1</div>
+        <div class="cap">1. Detector</div>
+      </div>
+      <div id="slot2" class="stage-slot">
+        <div style="font-size:0.7rem;color:var(--muted);">2</div>
+        <div class="cap">2. Key</div>
+      </div>
+      <div id="slot3" class="stage-slot">
+        <div style="font-size:0.7rem;color:var(--muted);">3</div>
+        <div class="cap">3. Manual</div>
+      </div>
+      <div id="slot4" class="stage-slot">
+        <div style="font-size:0.7rem;color:var(--muted);">4</div>
+        <div class="cap">4. Plate</div>
+      </div>
+    </div>
+
+    <div id="operatorBar" class="operator-action-bar">
+      <span id="operatorHint" class="hint"></span>
+      <div class="operator-btns">
+        <button id="btnStartCam" class="btn green" onclick="startLiveCamera()">▶ Start</button>
+        <button id="btnStopCam" class="btn red" style="display:none" onclick="stopLiveCamera()">⏹ Stop</button>
+        <button id="btnSkipStageTop" class="btn amber" onclick="skipCurrentStage()">⏭ Skip</button>
+        <button id="btnFinishReportTop" class="btn red" onclick="finishAndReportMissing()">🏁 Finish</button>
+        <button id="btnNextSetTop" class="btn green" style="display:none;" onclick="advanceToNextSet()">▶ Next Set</button>
+      </div>
     </div>
   </div>
 </div>
 
-<div class="layout">
-  <!-- SIDEBAR: INPUT + COLLAPSIBLE SETTINGS -->
-  <div class="sidebar-col">
-    <div class="card">
-      <h2>Input Source</h2>
-      <div class="tabs">
-        <button id="tabCam" class="tab-btn active" onclick="switchMode('camera')">Camera</button>
-        <button id="tabVid" class="tab-btn" onclick="switchMode('video')">Video</button>
-        <button id="tabPhoto" class="tab-btn" onclick="switchMode('photo')">Photo</button>
-      </div>
+<!-- SLIDE-OVER DRAWER FOR INPUT SOURCE, SETTINGS & PROOFS -->
+<div id="drawerBackdrop" class="drawer-backdrop" onclick="toggleDrawer(false)"></div>
+<div id="sideDrawer" class="drawer">
+  <div class="drawer-hdr">
+    <h2>⚙ Input, Settings &amp; Proofs</h2>
+    <button class="btn sec" style="padding:6px 12px;" onclick="toggleDrawer(false)">✕</button>
+  </div>
 
-      <div id="panelCamera">
-        <label>Camera</label>
-        <div style="display:flex;gap:6px;">
-          <select id="cameraSelect"><option value="">Default Camera</option></select>
-          <button class="btn sec" style="flex:0 0 auto;padding:8px 10px;" onclick="refreshCameras()" title="Refresh cameras">↻</button>
-        </div>
-        <div class="btn-row">
-          <button id="btnStartCam" class="btn green" onclick="startLiveCamera()">▶ Start QC Camera</button>
-          <button id="btnStopCam" class="btn red" style="display:none" onclick="stopLiveCamera()">⏹ Stop</button>
-        </div>
-        <a id="directUrlLink" href="/" target="_blank" rel="noopener" class="btn sec" style="display:none;width:100%;margin-top:8px;text-align:center;text-decoration:none;">↗ Open Fullscreen URL</a>
-      </div>
+  <div id="finalSummaryCard" class="final-summary-card">
+    <div class="final-summary-hdr">
+      <span id="finalCardHeader"></span>
+      <button class="btn sec" style="padding:4px 9px;font-size:0.72rem;" onclick="replayLastAnnouncement()">🔊</button>
+    </div>
+    <div id="finalCardChecklist" class="final-summary-grid"></div>
+    <div id="finalCardAnnounced" style="font-size:0.75rem;font-weight:600;color:#fde68a;"></div>
+  </div>
 
-      <div id="panelVideo" style="display:none;">
-        <button class="btn sec" style="width:100%;" onclick="document.getElementById('videoFileInput').click()">
-          Select Video (.mp4 / .mov / .webm)
-        </button>
-        <input id="videoFileInput" type="file" accept="video/*" style="display:none" />
-        <button class="btn green" style="width:100%;margin-top:8px;" onclick="replayVideo()">↺ Replay Video (New Set)</button>
-        <div id="videoFileLabel" style="font-size:0.76rem;color:var(--muted);margin-top:6px;"></div>
-      </div>
-
-      <div id="panelPhoto" style="display:none;">
-        <button class="btn sec" style="width:100%;margin-bottom:8px;" onclick="document.getElementById('photoFileInput').click()">
-          Upload Photo
-        </button>
-        <input id="photoFileInput" type="file" accept="image/*" style="display:none" />
-        <div id="sampleList" class="sample-list"></div>
-      </div>
+  <div class="card">
+    <h3>Input Source</h3>
+    <div class="tabs">
+      <button id="tabCam" class="tab-btn active" onclick="switchMode('camera')">Camera</button>
+      <button id="tabVid" class="tab-btn" onclick="switchMode('video')">Video</button>
+      <button id="tabPhoto" class="tab-btn" onclick="switchMode('photo')">Photo</button>
     </div>
 
-    <div class="card">
-      <details class="settings-box">
-        <summary>
-          <span>Settings &amp; Guide</span>
-          <span style="font-size:0.74rem;color:var(--muted);">▾</span>
-        </summary>
-        <label>Workflow Mode</label>
-        <select id="workflowMode" onchange="resetGuidedSet()">
-          <option value="guided">4-Stage Guided Check (40.0s Max)</option>
-          <option value="free">Free-Explore Masks</option>
-        </select>
+    <div id="panelCamera">
+      <label>Camera Device</label>
+      <div style="display:flex;gap:6px;">
+        <select id="cameraSelect"><option value="">Default Camera</option></select>
+        <button class="btn sec" style="flex:0 0 auto;padding:8px 10px;" onclick="refreshCameras()">↻</button>
+      </div>
+      <a id="directUrlLink" href="/" target="_blank" rel="noopener" class="btn sec" style="display:none;width:100%;margin-top:8px;text-align:center;text-decoration:none;border-radius:10px;">↗ Open Fullscreen URL</a>
+    </div>
 
-        <label>Confidence Threshold: <span id="confVal">44%</span></label>
-        <input type="range" id="confSlider" min="25" max="80" value="44" oninput="document.getElementById('confVal').textContent=this.value+'%'" />
+    <div id="panelVideo" style="display:none;">
+      <button class="btn sec" style="width:100%;border-radius:10px;" onclick="document.getElementById('videoFileInput').click();toggleDrawer(false);">
+        Select Video (.mp4 / .mov / .webm)
+      </button>
+      <input id="videoFileInput" type="file" accept="video/*" style="display:none" />
+      <button class="btn green" style="width:100%;margin-top:8px;border-radius:10px;" onclick="replayVideo();toggleDrawer(false);">↺ Replay Video</button>
+      <div id="videoFileLabel" style="font-size:0.74rem;color:var(--muted);margin-top:6px;"></div>
+    </div>
 
-        <div class="btn-row" style="margin-top:10px;">
-          <button id="btnFocusToggle" class="btn voice-on" onclick="toggleGuidedFocusFilter()">Focus Filter: ON</button>
-        </div>
-        <div class="btn-row" style="margin-top:6px;">
-          <button id="btnAutoAdvanceToggle" class="btn voice-off" onclick="toggleAutoAdvanceSets()">Auto-Advance: OFF</button>
-          <button id="btnVoiceToggle" class="btn voice-on" onclick="toggleVoiceAnnounce()">Voice: ON</button>
-        </div>
-
-        <div style="font-size:0.75rem;color:var(--muted);line-height:1.5;margin-top:12px;padding-top:10px;border-top:1px solid var(--border);">
-          <b>4-Stage Order (40.0s):</b><br/>
-          1. Flow Detector (starts timer)<br/>
-          2. Allen Key in Cover (empty/loose blocked)<br/>
-          3. WIKA Manual<br/>
-          4. Silver Front Plate
-        </div>
-        <div id="gpuTelemetry" style="font-size:0.72rem;color:var(--muted);margin-top:8px;">
-          Pure Segmentation · Zero Boxes
-        </div>
-      </details>
+    <div id="panelPhoto" style="display:none;">
+      <button class="btn sec" style="width:100%;margin-bottom:8px;border-radius:10px;" onclick="document.getElementById('photoFileInput').click();toggleDrawer(false);">
+        Upload Photo
+      </button>
+      <input id="photoFileInput" type="file" accept="image/*" style="display:none" />
+      <div id="sampleList" class="sample-list" onclick="toggleDrawer(false)"></div>
     </div>
   </div>
 
-  <!-- MAIN WORKSPACE: CAMERA + PROOFS -->
-  <div class="main-col">
-    <div id="liveAlert" class="alert-bar alert-info">
-      <span id="alertMsg">Tap Start QC Camera and show 1. Flow Detector to begin the 40.0s check.</span>
-      <span id="latencyBadge" style="font-size:0.76rem;opacity:0.85;white-space:nowrap;">—</span>
+  <div class="card">
+    <h3>Detection Settings</h3>
+    <label>Workflow Mode</label>
+    <select id="workflowMode" onchange="resetGuidedSet()">
+      <option value="guided">4-Stage Guided Check (40.0s Max)</option>
+      <option value="free">Free-Explore Masks</option>
+    </select>
+
+    <label>Confidence Threshold: <span id="confVal">44%</span></label>
+    <input type="range" id="confSlider" min="25" max="80" value="44" oninput="document.getElementById('confVal').textContent=this.value+'%'" />
+
+    <div class="btn-row">
+      <button id="btnFocusToggle" class="btn voice-on" onclick="toggleGuidedFocusFilter()">Focus Filter: ON</button>
     </div>
-
-    <div class="card" style="padding:12px;">
-      <div id="stageWrap" class="stage-wrap">
-        <div id="defectBanner" class="defect-banner" style="display:none;"></div>
-
-        <div id="resultOverlay" class="result-overlay">
-          <div id="resultBadge" class="result-badge">RESULT</div>
-          <div id="resultTitle" class="result-title"></div>
-          <div id="resultChecklist" class="result-checklist"></div>
-          <div id="resultAnnounced" class="announced-line"></div>
-          <div id="resultSub" class="sub"></div>
-          <div class="result-overlay-actions">
-            <button id="btnStartNextOverlay" onclick="resetNowClicked()">▶ Start Next Set</button>
-            <button id="btnDismissOverlay" class="sec-overlay-btn" onclick="dismissResultOverlay()">View Feed</button>
-          </div>
-        </div>
-
-        <div class="video-box">
-          <video id="liveVideo" autoplay playsinline muted style="display:none;"></video>
-          <video id="fileVideo" controls playsinline style="display:none;"></video>
-          <canvas id="overlayCanvas" style="display:none;"></canvas>
-          <img id="photoImg" style="display:none;" alt="segmented photo" />
-          <div id="emptyPrompt" style="color:var(--muted);text-align:center;padding:36px 20px;max-width:420px;">
-            <div style="font-size:1.05rem;font-weight:700;color:var(--text);margin-bottom:6px;">WIKA FSFD 4 · Guided QC</div>
-            <div style="font-size:0.84rem;line-height:1.5;margin-bottom:16px;">
-              Show Flow Detector, Allen Key in Cover, Manual, and Front Plate within <b>40.0s</b>.
-            </div>
-            <button class="btn green" style="padding:11px 22px;" onclick="startLiveCamera()">▶ Start QC Camera</button>
-          </div>
-        </div>
-      </div>
-
-      <!-- SINGLE CLEAN ACTION BAR -->
-      <div id="operatorBar" class="operator-action-bar" style="margin-top:10px;">
-        <span id="operatorHint" class="hint">Missing an item? Skip stage or finish early:</span>
-        <div class="operator-btns">
-          <button id="btnSkipStageTop" class="btn amber" style="flex:0 0 auto;padding:7px 12px;font-size:0.78rem;" onclick="skipCurrentStage()">
-            ⏭ Skip Stage
-          </button>
-          <button id="btnFinishReportTop" class="btn red" style="flex:0 0 auto;padding:7px 12px;font-size:0.78rem;" onclick="finishAndReportMissing()">
-            🏁 Finish &amp; Report
-          </button>
-          <button id="btnNextSetTop" class="btn green" style="display:none;flex:0 0 auto;padding:7px 14px;font-size:0.78rem;" onclick="advanceToNextSet()">
-            ▶ Start Next Set
-          </button>
-        </div>
-      </div>
-
-      <div class="stage-thumbs">
-        <div id="slot1" class="stage-slot">
-          <div style="padding:22px 8px;font-size:0.74rem;color:var(--muted);">Waiting 1/4</div>
-          <div class="cap">1. Flow Detector</div>
-        </div>
-        <div id="slot2" class="stage-slot">
-          <div style="padding:22px 8px;font-size:0.74rem;color:var(--muted);">Waiting 2/4</div>
-          <div class="cap">2. Allen Key</div>
-        </div>
-        <div id="slot3" class="stage-slot">
-          <div style="padding:22px 8px;font-size:0.74rem;color:var(--muted);">Waiting 3/4</div>
-          <div class="cap">3. Manual</div>
-        </div>
-        <div id="slot4" class="stage-slot">
-          <div style="padding:22px 8px;font-size:0.74rem;color:var(--muted);">Waiting 4/4</div>
-          <div class="cap">4. Front Plate</div>
-        </div>
-      </div>
+    <div class="btn-row">
+      <button id="btnAutoAdvanceToggle" class="btn voice-off" onclick="toggleAutoAdvanceSets()">Auto-Advance: OFF</button>
+      <button id="btnVoiceToggle" class="btn voice-on" onclick="toggleVoiceAnnounce()">Voice: ON</button>
     </div>
-
-    <div id="finalSummaryCard" class="final-summary-card">
-      <div class="final-summary-hdr">
-        <span id="finalCardHeader"></span>
-        <button class="btn sec" style="flex:0 0 auto;padding:5px 10px;font-size:0.74rem;" onclick="replayLastAnnouncement()">🔊 Replay</button>
-      </div>
-      <div id="finalCardChecklist" class="final-summary-grid"></div>
-      <div id="finalCardAnnounced" style="font-size:0.8rem;font-weight:600;color:#fde68a;"></div>
+    <div id="gpuTelemetry" style="font-size:0.71rem;color:var(--muted);margin-top:9px;">
+      Pure Segmentation · Zero Boxes
     </div>
+  </div>
 
-    <div class="card">
-      <details class="settings-box">
-        <summary>
-          <span>Completed Set Proofs</span>
-          <a href="/api/download_sets_csv" target="_blank" style="text-decoration:none;" onclick="event.stopPropagation()">
-            <button class="btn sec" style="padding:4px 10px;font-size:0.72rem;">⬇ CSV</button>
-          </a>
-        </summary>
-        <div id="setsGallery" class="log-grid">
-          <div style="color:var(--muted);font-size:0.78rem;grid-column:1/-1;">
-            Completed 4-stage proof cards appear here automatically.
-          </div>
-        </div>
-      </details>
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <h3 style="margin:0;">Completed Set Proofs</h3>
+      <a href="/api/download_sets_csv" target="_blank" style="text-decoration:none;">
+        <button class="btn sec" style="padding:4px 10px;font-size:0.7rem;">⬇ CSV</button>
+      </a>
+    </div>
+    <div id="setsGallery" class="log-grid">
+      <div style="color:var(--muted);font-size:0.75rem;">Completed 4-stage proof cards appear here.</div>
     </div>
   </div>
 </div>
 
 <script>
+function toggleDrawer(open) {
+  const dr = document.getElementById('sideDrawer');
+  const bd = document.getElementById('drawerBackdrop');
+  if (open) { dr.classList.add('open'); bd.classList.add('open'); }
+  else { dr.classList.remove('open'); bd.classList.remove('open'); }
+}
 // ===== 40-second 4-stage guided pure-segmentation station (mirrors guided_flow.py) =====
 const MAX_WINDOW_SEC = 40.0;
 const WARN_REMAINING_SEC = 8.0;       // bar turns orange/red + pulses under 8s
