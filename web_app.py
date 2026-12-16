@@ -24,6 +24,9 @@ import textwrap
 import threading
 from typing import Any, Dict, List, Optional
 
+import cv2
+import numpy as np
+
 try:
     import torch
 except ImportError:
@@ -57,6 +60,7 @@ PHOTOS_DIR = (
     else (_WIN_PHOTOS if os.path.isdir(_WIN_PHOTOS) else _SAMPLE_PHOTOS)
 )
 SEG_V7_WEIGHTS = os.path.join(PROJECT_DIR, "checkpoints", "wika_yolo11m_seg_v7", "best.pt")
+SEG_V7_SMALL_320_INT8_ONNX = os.path.join(PROJECT_DIR, "checkpoints", "wika_yolo11s_seg_v7", "best_320_int8.onnx")
 SEG_V7_SMALL_INT8_ONNX = os.path.join(PROJECT_DIR, "checkpoints", "wika_yolo11s_seg_v7", "best_int8.onnx")
 SEG_V7_SMALL_ONNX = os.path.join(PROJECT_DIR, "checkpoints", "wika_yolo11s_seg_v7", "best.onnx")
 SEG_V7_NANO_ONNX = os.path.join(PROJECT_DIR, "checkpoints", "wika_yolo11n_seg_v7", "best.onnx")
@@ -104,6 +108,8 @@ def get_active_weights() -> str:
         env_onnx = os.environ.get("WIKA_ONNX_WEIGHTS", "").strip()
         if env_onnx and os.path.isfile(env_onnx):
             return env_onnx
+        if os.environ.get("WIKA_PREFER_FP32", "0") != "1" and os.path.isfile(SEG_V7_SMALL_320_INT8_ONNX):
+            return SEG_V7_SMALL_320_INT8_ONNX
         if os.environ.get("WIKA_PREFER_FP32", "0") != "1" and os.path.isfile(SEG_V7_SMALL_INT8_ONNX):
             return SEG_V7_SMALL_INT8_ONNX
         if os.path.isfile(SEG_V7_SMALL_ONNX):
@@ -126,6 +132,8 @@ def get_active_weights() -> str:
 
 
 def _get_weights_version(wpath: str) -> str:
+    if wpath == SEG_V7_SMALL_320_INT8_ONNX:
+        return "v7-small-320-onnx"
     if wpath in (SEG_V7_SMALL_ONNX, SEG_V7_SMALL_INT8_ONNX):
         return "v7-small-onnx"
     if wpath == SEG_V7_NANO_ONNX:
@@ -497,7 +505,9 @@ async def api_segment_frame(
 ):
     """Real-time pure pixel-mask segmentation endpoint (~25-50ms on RTX 3050 6GB)."""
     raw = await file.read()
-    img = Image.open(io.BytesIO(raw)).convert("RGB")
+    want_render = return_rendered.lower() == "true"
+    img_bgr = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR) if not want_render else None
+    img = img_bgr if img_bgr is not None else Image.open(io.BytesIO(raw)).convert("RGB")
 
     want_reset = str(reset_stream).strip().lower() in ("1", "true", "yes")
     with _GPU_LOCK:
@@ -514,8 +524,9 @@ async def api_segment_frame(
         "fps_equiv": round(1.0 / max(0.005, res["latency_sec"]), 1),
         "image_size": res["image_size"],
     }
-    if return_rendered.lower() == "true":
-        vis = render_segmentation(img, res["detections"])
+    if want_render:
+        pil_img = img if isinstance(img, Image.Image) else Image.fromarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
+        vis = render_segmentation(pil_img, res["detections"])
         payload["annotated_image"] = pil_to_data_url(vis)
 
     return JSONResponse(payload)
@@ -813,108 +824,67 @@ HTML_PAGE = r"""<!DOCTYPE html>
 <link rel="manifest" href="/manifest.webmanifest" />
 <link rel="icon" type="image/png" href="/icon-192.png" />
 <link rel="apple-touch-icon" href="/icon-192.png" />
-<title>WIKA FSFD 4 · Cinema Camera QC</title>
+<title>WIKA FSFD 4 · QC Inspector</title>
 <style>
   :root {
-    --bg: #000000;
-    --glass: rgba(15, 23, 42, 0.72);
-    --glass-strong: rgba(11, 17, 30, 0.90);
-    --border: rgba(148, 163, 184, 0.22);
+    --bg: #090d16;
+    --panel: #111827;
+    --panel-2: #182235;
+    --border: rgba(148, 163, 184, 0.16);
     --text: #f8fafc;
     --muted: #94a3b8;
     --pass: #10b981;
     --amber: #f59e0b;
     --fail: #ef4444;
-    --blue: #38bdf8;
     --accent: #2563eb;
   }
   * { box-sizing: border-box; }
   html, body {
     margin: 0;
     padding: 0;
-    height: 100%;
+    min-height: 100%;
     background: var(--bg);
     color: var(--text);
     font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    overflow: hidden;
     -webkit-font-smoothing: antialiased;
   }
 
-  /* FULLSCREEN EDGE-TO-EDGE CAMERA CANVAS */
-  .cinema-shell {
-    position: relative;
-    width: 100vw;
-    height: 100dvh;
-    background: #000;
-    overflow: hidden;
-  }
-  .stage-wrap {
-    position: absolute;
-    inset: 0;
+  /* CLEAN CENTERED SINGLE-COLUMN SHELL (ZERO OVERLAPPING BOXES) */
+  .app-shell {
+    max-width: 920px;
+    margin: 0 auto;
+    padding: 12px 14px 28px;
     display: flex;
-    justify-content: center;
-    align-items: center;
-    background: #000;
-    overflow: hidden;
-  }
-  .video-box {
-    position: relative;
-    width: 100%;
-    height: 100%;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-  }
-  #liveVideo, #fileVideo, #photoImg {
-    display: block;
-    max-width: 100%;
-    max-height: 100%;
-    width: auto;
-    height: auto;
-    object-fit: contain;
-  }
-  #overlayCanvas {
-    position: absolute;
-    left: 50%;
-    top: 50%;
-    transform: translate(-50%, -50%);
-    pointer-events: none;
+    flex-direction: column;
+    gap: 10px;
   }
 
-  /* FLOATING TOP GLASSMORPHIC HUD */
+  /* SIMPLE TOP BAR */
   .guided-hud {
-    position: absolute;
-    top: 12px;
-    left: 14px;
-    right: 14px;
-    z-index: 20;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 11px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .guided-hud.state-active { border-color: rgba(245, 158, 11, 0.55); }
+  .guided-hud.state-pass { border-color: rgba(16, 185, 129, 0.65); background: rgba(6, 78, 59, 0.25); }
+  .guided-hud.state-fail { border-color: rgba(239, 68, 68, 0.65); background: rgba(127, 29, 29, 0.25); }
+
+  .hud-top-row {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    gap: 12px;
-    pointer-events: none;
+    gap: 10px;
   }
-  .hud-left {
+  .hud-title {
     flex: 1;
     min-width: 0;
-    max-width: 780px;
-    background: var(--glass);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
-    border: 1px solid var(--border);
-    border-radius: 18px;
-    padding: 10px 14px;
-    pointer-events: auto;
-  }
-  .guided-hud.state-active .hud-left { border-color: rgba(245, 158, 11, 0.55); }
-  .guided-hud.state-pass .hud-left { border-color: rgba(16, 185, 129, 0.7); background: rgba(6, 78, 59, 0.72); }
-  .guided-hud.state-fail .hud-left { border-color: rgba(239, 68, 68, 0.75); background: rgba(127, 29, 29, 0.75); }
-
-  .hud-title {
-    font-size: 0.84rem;
+    font-size: 0.9rem;
     font-weight: 700;
     color: #fbbf24;
-    margin-bottom: 6px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -922,29 +892,62 @@ HTML_PAGE = r"""<!DOCTYPE html>
   .guided-hud.state-pass .hud-title { color: #6ee7b7; }
   .guided-hud.state-fail .hud-title { color: #fecaca; }
 
-  .stage-pills { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 7px; }
+  .hud-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .hud-icon-btn {
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 6px 10px;
+    font-size: 0.82rem;
+    font-weight: 700;
+    cursor: pointer;
+    line-height: 1.1;
+  }
+  .hud-icon-btn:hover { border-color: rgba(255, 255, 255, 0.35); }
+  .approved-box {
+    background: rgba(16, 185, 129, 0.12);
+    border: 1px solid rgba(16, 185, 129, 0.38);
+    border-radius: 9px;
+    padding: 4px 10px;
+    display: flex;
+    align-items: baseline;
+    gap: 5px;
+  }
+  .approved-num { font-size: 0.95rem; font-weight: 800; color: #34d399; }
+  .approved-lbl { font-size: 0.66rem; font-weight: 700; color: var(--muted); }
+
+  .stage-pills {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+  }
   .stage-pill {
-    padding: 3px 9px;
-    border-radius: 999px;
-    font-size: 0.71rem;
+    text-align: center;
+    padding: 5px 6px;
+    border-radius: 8px;
+    font-size: 0.72rem;
     font-weight: 600;
-    background: rgba(15, 23, 42, 0.65);
+    background: var(--panel-2);
     border: 1px solid var(--border);
     color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
-  .stage-pill.active { background: rgba(245, 158, 11, 0.24); border-color: #fbbf24; color: #fde68a; }
-  .stage-pill.done { background: rgba(16, 185, 129, 0.24); border-color: #10b981; color: #6ee7b7; }
-  .stage-pill.failed { background: rgba(239, 68, 68, 0.26); border-color: #ef4444; color: #fecaca; }
-  .stage-pill.blocked { background: rgba(239, 68, 68, 0.35); border-color: #ef4444; color: #fecaca; animation: pulseBar 0.5s infinite alternate; }
+  .stage-pill.active { background: rgba(245, 158, 11, 0.16); border-color: #fbbf24; color: #fde68a; }
+  .stage-pill.done { background: rgba(16, 185, 129, 0.16); border-color: #10b981; color: #6ee7b7; }
+  .stage-pill.failed { background: rgba(239, 68, 68, 0.2); border-color: #ef4444; color: #fecaca; }
+  .stage-pill.blocked { background: rgba(239, 68, 68, 0.28); border-color: #ef4444; color: #fecaca; animation: pulseBar 0.55s infinite alternate; }
 
-  .timer-row { display: flex; align-items: center; gap: 8px; }
-  .timer-track { flex: 1; height: 5px; background: rgba(255, 255, 255, 0.14); border-radius: 999px; overflow: hidden; }
+  .timer-row { display: flex; align-items: center; gap: 10px; }
+  .timer-track { flex: 1; height: 5px; background: rgba(148, 163, 184, 0.18); border-radius: 999px; overflow: hidden; }
   .timer-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #10b981, #38bdf8); transition: width 0.08s linear; }
   .timer-fill.warn { background: linear-gradient(90deg, #f59e0b, #ef4444); animation: pulseBar 0.7s infinite alternate; }
   .timer-fill.dead { background: #ef4444; }
   @keyframes pulseBar { from { opacity: 1; } to { opacity: 0.55; } }
   .timer-label {
-    font-size: 0.74rem;
+    font-size: 0.75rem;
     font-weight: 700;
     color: #93c5fd;
     font-variant-numeric: tabular-nums;
@@ -953,130 +956,106 @@ HTML_PAGE = r"""<!DOCTYPE html>
   .timer-label.warn { color: #fbbf24; }
   .timer-label.dead { color: #fca5a5; }
 
-  .hud-right {
+  /* CLEAN CAMERA BOX */
+  .stage-wrap {
+    position: relative;
     display: flex;
+    justify-content: center;
     align-items: center;
-    gap: 8px;
-    pointer-events: auto;
-    flex-shrink: 0;
-  }
-  .hud-icon-btn {
-    background: var(--glass);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
-    color: var(--text);
+    background: #000;
     border: 1px solid var(--border);
     border-radius: 14px;
-    padding: 10px 13px;
-    font-size: 0.85rem;
-    font-weight: 700;
-    cursor: pointer;
-    line-height: 1;
+    min-height: 52dvh;
+    max-height: 64dvh;
+    overflow: hidden;
   }
-  .hud-icon-btn:hover { border-color: rgba(255, 255, 255, 0.45); }
-  .approved-box {
-    background: var(--glass);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
-    border: 1px solid rgba(16, 185, 129, 0.45);
-    border-radius: 14px;
-    padding: 6px 11px;
-    text-align: center;
-    min-width: 62px;
-  }
-  .approved-num { font-size: 1.1rem; font-weight: 800; color: #34d399; line-height: 1; }
-  .approved-lbl { font-size: 0.58rem; font-weight: 700; color: var(--muted); letter-spacing: 0.05em; margin-top: 2px; }
-
-  /* FLOATING STATUS / LATENCY PILL */
-  .alert-bar {
-    position: absolute;
-    top: 108px;
-    left: 14px;
-    z-index: 18;
-    max-width: min(560px, calc(100vw - 28px));
-    padding: 6px 12px;
-    border-radius: 999px;
-    font-size: 0.76rem;
-    font-weight: 600;
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    pointer-events: none;
-  }
-  #alertMsg { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .alert-info { background: rgba(15, 23, 42, 0.68); border: 1px solid rgba(56, 189, 248, 0.35); color: #bae6fd; }
-  .alert-warn { background: rgba(127, 29, 29, 0.82); border: 1px solid rgba(239, 68, 68, 0.65); color: #fecaca; }
-  .alert-ok { background: rgba(6, 78, 59, 0.82); border: 1px solid rgba(16, 185, 129, 0.65); color: #a7f3d0; }
+  .video-box { position: relative; display: inline-flex; justify-content: center; align-items: center; max-width: 100%; max-height: 64dvh; }
+  #liveVideo, #fileVideo, #photoImg { display: block; max-width: 100%; max-height: 64dvh; width: auto; height: auto; object-fit: contain; }
+  #overlayCanvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
 
   .defect-banner {
-    position: absolute;
-    left: 50%;
-    transform: translateX(-50%);
-    top: 148px;
-    z-index: 19;
-    padding: 8px 16px;
-    border-radius: 999px;
-    font-weight: 700;
-    font-size: 0.86rem;
-    text-align: center;
-    pointer-events: none;
-    background: rgba(185, 28, 28, 0.92);
-    border: 1px solid #fecaca;
-    color: #fff;
-    max-width: 92vw;
+    position: absolute; left: 10px; right: 10px; top: 10px; z-index: 15; padding: 8px 12px;
+    border-radius: 10px; font-weight: 700; font-size: 0.85rem; text-align: center; pointer-events: none;
+    background: rgba(185, 28, 28, 0.92); border: 1px solid #fecaca; color: #fff;
   }
   .defect-banner.hint { background: rgba(180, 83, 9, 0.92); border-color: #fde68a; }
 
-  /* FLOATING BOTTOM PROOF CHIPS + ACTION DOCK */
-  .bottom-hud {
-    position: absolute;
-    bottom: 14px;
-    left: 14px;
-    right: 14px;
-    z-index: 20;
+  /* CLEAN 1-LINE STATUS BAR (SEPARATE FROM HUD — NEVER OVERLAPS!) */
+  .alert-bar {
+    padding: 8px 12px;
+    border-radius: 10px;
+    font-weight: 600;
+    font-size: 0.8rem;
     display: flex;
     justify-content: space-between;
-    align-items: flex-end;
-    gap: 12px;
-    flex-wrap: wrap;
-    pointer-events: none;
+    align-items: center;
+    gap: 10px;
   }
-  .stage-thumbs {
+  #alertMsg { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .alert-info { background: rgba(56, 189, 248, 0.1); border: 1px solid rgba(56, 189, 248, 0.3); color: #bae6fd; }
+  .alert-warn { background: rgba(239, 68, 68, 0.15); border: 1px solid rgba(239, 68, 68, 0.45); color: #fecaca; }
+  .alert-ok { background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.45); color: #a7f3d0; }
+
+  /* CLEAN ACTION ROW */
+  .operator-action-bar {
     display: flex;
-    gap: 7px;
-    pointer-events: auto;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .operator-action-bar .hint { display: none; }
+  .operator-btns { display: flex; gap: 8px; width: 100%; }
+  .btn {
+    flex: 1;
+    background: var(--accent);
+    color: #fff;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    padding: 11px 12px;
+    font-size: 0.84rem;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .btn:hover { filter: brightness(1.08); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn.green { background: #059669; }
+  .btn.amber { background: #d97706; }
+  .btn.red { background: #dc2626; }
+  .btn.sec { background: var(--panel-2); border-color: var(--border); color: var(--text); }
+  .btn.voice-on { background: rgba(16, 185, 129, 0.16); border-color: rgba(16, 185, 129, 0.5); color: #6ee7b7; }
+  .btn.voice-off { background: var(--panel-2); border-color: var(--border); color: var(--muted); }
+
+  /* COMPACT 4-THUMBNAIL STRIP */
+  .stage-thumbs {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
   }
   .stage-slot {
-    width: 78px;
-    height: 62px;
-    background: var(--glass);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
+    background: var(--panel);
     border: 1px solid var(--border);
-    border-radius: 12px;
+    border-radius: 10px;
     overflow: hidden;
     text-align: center;
+    height: 76px;
     display: flex;
     flex-direction: column;
     justify-content: center;
     position: relative;
   }
-  .stage-slot.locked { border-color: #10b981; background: rgba(6, 78, 59, 0.65); }
-  .stage-slot.blocked { border-color: #ef4444; background: rgba(127, 29, 29, 0.65); }
-  .stage-slot.missing { border-color: #ef4444; background: rgba(127, 29, 29, 0.78); }
+  .stage-slot.locked { border-color: #10b981; background: rgba(6, 78, 59, 0.25); }
+  .stage-slot.blocked { border-color: #ef4444; background: rgba(127, 29, 29, 0.25); }
+  .stage-slot.missing { border-color: #ef4444; background: rgba(127, 29, 29, 0.35); }
   .stage-slot img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0.85; }
   .stage-slot .cap {
     position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    background: rgba(0, 0, 0, 0.68);
-    font-size: 0.62rem;
+    left: 0; right: 0; bottom: 0;
+    background: rgba(9, 13, 22, 0.78);
+    font-size: 0.66rem;
     font-weight: 700;
-    padding: 2px 3px;
-    color: var(--text);
+    padding: 2px 4px;
+    color: var(--muted);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1084,165 +1063,98 @@ HTML_PAGE = r"""<!DOCTYPE html>
   .stage-slot.locked .cap { color: #6ee7b7; }
   .stage-slot.missing .cap { color: #fecaca; }
   .stage-slot .meta { display: none; }
-  .miss-badge { font-size: 0.62rem; font-weight: 800; color: #fecaca; }
+  .miss-badge { font-size: 0.65rem; font-weight: 800; color: #fecaca; }
 
-  .operator-action-bar {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 10px;
-    background: var(--glass);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    pointer-events: auto;
-    margin-left: auto;
-  }
-  .operator-action-bar .hint { display: none; }
-  .operator-btns { display: flex; gap: 7px; align-items: center; flex-wrap: wrap; }
-
-  .btn {
-    background: var(--accent);
-    color: #fff;
-    border: 1px solid transparent;
-    border-radius: 999px;
-    padding: 9px 15px;
-    font-size: 0.82rem;
-    font-weight: 700;
-    cursor: pointer;
-    white-space: nowrap;
-  }
-  .btn:hover { filter: brightness(1.1); }
-  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
-  .btn.green { background: #059669; }
-  .btn.amber { background: #d97706; }
-  .btn.red { background: #dc2626; }
-  .btn.sec { background: rgba(30, 41, 59, 0.85); border-color: var(--border); color: var(--text); }
-  .btn.voice-on { background: rgba(16, 185, 129, 0.2); border-color: rgba(16, 185, 129, 0.55); color: #6ee7b7; }
-  .btn.voice-off { background: rgba(30, 41, 59, 0.85); border-color: var(--border); color: var(--muted); }
-
-  /* SLIDE-OVER SETTINGS / INPUT / PROOFS DRAWER */
-  .drawer-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 40;
-    background: rgba(0, 0, 0, 0.55);
-    display: none;
-  }
-  .drawer-backdrop.open { display: block; }
-  .drawer {
-    position: fixed;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    width: min(380px, 92vw);
-    z-index: 50;
-    background: var(--glass-strong);
-    backdrop-filter: blur(18px);
-    -webkit-backdrop-filter: blur(18px);
-    border-left: 1px solid var(--border);
-    padding: 18px 16px 28px;
-    overflow-y: auto;
-    transform: translateX(105%);
-    transition: transform 0.22s ease;
-  }
-  .drawer.open { transform: translateX(0); }
-  .drawer-hdr {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 14px;
-    padding-bottom: 10px;
-    border-bottom: 1px solid var(--border);
-  }
-  .drawer-hdr h2 { margin: 0; font-size: 0.95rem; font-weight: 700; }
-  .card {
-    background: rgba(23, 32, 51, 0.65);
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    padding: 13px;
-    margin-bottom: 12px;
-  }
-  .card h3 {
-    margin: 0 0 9px;
-    font-size: 0.74rem;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--muted);
-  }
-  .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; background: #090d16; border-radius: 10px; margin-bottom: 10px; }
-  .tab-btn { background: transparent; border: none; color: var(--muted); padding: 7px 4px; border-radius: 7px; font-size: 0.77rem; font-weight: 600; cursor: pointer; }
-  .tab-btn.active { background: var(--accent); color: #fff; }
-  label { display: block; font-size: 0.75rem; color: var(--muted); margin: 9px 0 4px; font-weight: 600; }
-  select, input[type="range"] { width: 100%; background: #0f172a; color: var(--text); border: 1px solid var(--border); border-radius: 9px; padding: 8px 10px; font-size: 0.82rem; }
-  .btn-row { display: flex; gap: 8px; margin-top: 9px; flex-wrap: wrap; }
-  .btn-row .btn { flex: 1; border-radius: 10px; }
-
-  .sample-list { max-height: 165px; overflow-y: auto; border: 1px solid var(--border); border-radius: 9px; background: #0f172a; }
-  .sample-item { padding: 7px 10px; font-size: 0.76rem; border-bottom: 1px solid rgba(255,255,255,0.05); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .sample-item:hover { background: rgba(56, 189, 248, 0.16); }
-
-  /* END-OF-SET OVERLAY */
+  /* RESULT OVERLAY */
   .result-overlay {
-    position: absolute;
-    inset: 0;
-    z-index: 30;
-    display: none;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 10px;
-    padding: 20px;
-    text-align: center;
-    color: #fff;
-    background: rgba(6, 78, 59, 0.92);
-    backdrop-filter: blur(10px);
-    overflow-y: auto;
+    position: absolute; inset: 0; z-index: 25; display: none; flex-direction: column; align-items: center;
+    justify-content: center; gap: 10px; padding: 18px; text-align: center; color: #fff;
+    background: rgba(6, 78, 59, 0.94); overflow-y: auto;
   }
-  .result-overlay.fail { background: rgba(88, 14, 20, 0.93); }
-  .result-badge { font-size: 0.72rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; padding: 4px 12px; border-radius: 999px; background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.3); }
-  .result-title { font-size: 1.15rem; font-weight: 800; max-width: 680px; }
-  .result-checklist { width: 100%; max-width: 560px; text-align: left; background: rgba(8, 11, 18, 0.55); border: 1px solid rgba(255,255,255,0.18); border-radius: 12px; padding: 8px 10px; display: flex; flex-direction: column; gap: 5px; }
-  .chk-row { font-size: 0.83rem; font-weight: 600; padding: 6px 10px; border-radius: 8px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .result-overlay.fail { background: rgba(88, 14, 20, 0.95); }
+  .result-badge { font-size: 0.7rem; font-weight: 800; letter-spacing: 0.08em; padding: 4px 10px; border-radius: 999px; background: rgba(255,255,255,0.14); }
+  .result-title { font-size: 1.05rem; font-weight: 800; max-width: 640px; }
+  .result-checklist { width: 100%; max-width: 520px; text-align: left; background: rgba(8, 11, 18, 0.55); border-radius: 10px; padding: 8px; display: flex; flex-direction: column; gap: 4px; }
+  .chk-row { font-size: 0.8rem; font-weight: 600; padding: 5px 8px; border-radius: 7px; display: flex; justify-content: space-between; gap: 8px; }
   .chk-row.ok { background: rgba(16, 185, 129, 0.2); color: #a7f3d0; }
   .chk-row.miss { background: rgba(239, 68, 68, 0.25); color: #fecaca; }
-  .announced-line { font-size: 0.8rem; font-weight: 600; color: #fde68a; background: rgba(0, 0, 0, 0.38); padding: 6px 12px; border-radius: 999px; max-width: 680px; }
-  .result-overlay .sub { font-size: 0.78rem; opacity: 0.88; }
+  .announced-line { font-size: 0.78rem; font-weight: 600; color: #fde68a; background: rgba(0, 0, 0, 0.38); padding: 5px 12px; border-radius: 999px; }
+  .result-overlay .sub { font-size: 0.76rem; opacity: 0.88; }
   .result-overlay-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
-  .result-overlay button { pointer-events: auto; padding: 10px 18px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.65); background: var(--accent); color: #fff; font-weight: 700; font-size: 0.85rem; cursor: pointer; }
+  .result-overlay button { pointer-events: auto; padding: 9px 16px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.6); background: var(--accent); color: #fff; font-weight: 700; font-size: 0.84rem; cursor: pointer; }
   .result-overlay button.sec-overlay-btn { background: rgba(15, 23, 42, 0.78); }
 
-  .final-summary-card { display: none; border-radius: 12px; padding: 10px 12px; border: 1px solid var(--border); margin-bottom: 12px; }
+  /* SLIDE-OVER DRAWER (SETTINGS / INPUT / LOGS) */
+  .drawer-backdrop { position: fixed; inset: 0; z-index: 40; background: rgba(0, 0, 0, 0.6); display: none; }
+  .drawer-backdrop.open { display: block; }
+  .drawer {
+    position: fixed; top: 0; right: 0; bottom: 0; width: min(370px, 92vw); z-index: 50;
+    background: var(--panel); border-left: 1px solid var(--border);
+    padding: 16px 14px 28px; overflow-y: auto;
+    transform: translateX(105%); transition: transform 0.2s ease;
+  }
+  .drawer.open { transform: translateX(0); }
+  .drawer-hdr { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+  .drawer-hdr h2 { margin: 0; font-size: 0.92rem; }
+  .card { background: var(--panel-2); border: 1px solid var(--border); border-radius: 12px; padding: 12px; margin-bottom: 10px; }
+  .card h3 { margin: 0 0 8px; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 3px; background: var(--bg); border-radius: 9px; margin-bottom: 8px; }
+  .tab-btn { background: transparent; border: none; color: var(--muted); padding: 7px 4px; border-radius: 7px; font-size: 0.76rem; font-weight: 600; cursor: pointer; }
+  .tab-btn.active { background: var(--accent); color: #fff; }
+  label { display: block; font-size: 0.74rem; color: var(--muted); margin: 8px 0 4px; font-weight: 600; }
+  select, input[type="range"] { width: 100%; background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; font-size: 0.8rem; }
+  .btn-row { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+
+  .sample-list { max-height: 160px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
+  .sample-item { padding: 7px 9px; font-size: 0.75rem; border-bottom: 1px solid rgba(255,255,255,0.04); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sample-item:hover { background: rgba(56, 189, 248, 0.14); }
+  .final-summary-card { display: none; border-radius: 10px; padding: 10px 12px; border: 1px solid var(--border); margin-bottom: 10px; }
   .final-summary-card.pass { display: block; background: rgba(6, 78, 59, 0.35); border-color: rgba(16, 185, 129, 0.6); }
   .final-summary-card.fail { display: block; background: rgba(127, 29, 29, 0.35); border-color: rgba(239, 68, 68, 0.6); }
-  .final-summary-hdr { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 0.84rem; font-weight: 700; margin-bottom: 6px; }
-  .final-summary-grid { display: grid; grid-template-columns: 1fr; gap: 4px; margin-bottom: 6px; }
-
+  .final-summary-hdr { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 0.82rem; font-weight: 700; margin-bottom: 6px; }
+  .final-summary-grid { display: grid; grid-template-columns: 1fr; gap: 4px; margin-bottom: 5px; }
   .log-grid { display: grid; grid-template-columns: 1fr; gap: 8px; margin-top: 8px; }
-  .log-card { background: #0f172a; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; font-size: 0.72rem; }
+  .log-card { background: var(--panel); border: 1px solid var(--border); border-radius: 9px; overflow: hidden; font-size: 0.72rem; }
   .log-card.rejected { border-color: rgba(239, 68, 68, 0.65); }
   .log-card.approved { border-color: rgba(16, 185, 129, 0.55); }
-  .log-card img { width: 100%; height: 110px; object-fit: cover; display: block; }
+  .log-card img { width: 100%; height: 105px; object-fit: cover; display: block; }
   .log-card .meta { padding: 7px 9px; }
   .log-missing-pill { margin-top: 4px; padding: 3px 6px; border-radius: 6px; font-weight: 600; font-size: 0.68rem; background: rgba(220, 38, 38, 0.22); color: #fecaca; }
   .log-ok-pill { margin-top: 4px; padding: 3px 6px; border-radius: 6px; font-weight: 600; font-size: 0.68rem; background: rgba(16, 185, 129, 0.16); color: #a7f3d0; }
-
-  @media (max-width: 640px) {
-    .guided-hud { top: 8px; left: 8px; right: 8px; gap: 8px; }
-    .hud-left { padding: 8px 10px; border-radius: 14px; }
-    .alert-bar { top: 104px; left: 8px; font-size: 0.72rem; }
-    .bottom-hud { bottom: 10px; left: 8px; right: 8px; gap: 8px; }
-    .stage-slot { width: 64px; height: 50px; }
-    .operator-action-bar { width: 100%; justify-content: center; }
-    .btn { padding: 8px 12px; font-size: 0.78rem; }
-  }
 </style>
 </head>
 <body>
 
-<div class="cinema-shell">
-  <!-- FULLSCREEN EDGE-TO-EDGE CAMERA / MEDIA VIEWPORT -->
+<div class="app-shell">
+  <!-- SLIM NON-OVERLAPPING HEADER -->
+  <div id="guidedHud" class="guided-hud">
+    <div class="hud-top-row">
+      <div id="hudHeadline" class="hud-title">Stage 1/4 · Flow Detector (SET-001)</div>
+      <div class="hud-right">
+        <button id="btnInstallPwa" class="hud-icon-btn" style="display:none;color:#7dd3fc;" onclick="installPwaApp()" title="Install App">📲</button>
+        <button class="hud-icon-btn" onclick="resetNowClicked()" title="Reset Set">↻</button>
+        <button class="hud-icon-btn" onclick="toggleDrawer(true)" title="Input, Settings & Proofs">⚙</button>
+        <div class="approved-box">
+          <div id="approvedCounter" class="approved-num">0</div>
+          <div class="approved-lbl">OK</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="stage-pills">
+      <div id="pill1" class="stage-pill active">1. Detector</div>
+      <div id="pill2" class="stage-pill">2. Key</div>
+      <div id="pill3" class="stage-pill">3. Manual</div>
+      <div id="pill4" class="stage-pill">4. Plate</div>
+    </div>
+
+    <div class="timer-row">
+      <div class="timer-track"><div id="timerFill" class="timer-fill"></div></div>
+      <div id="timerLabel" class="timer-label">⏱ 0.0s / 40.0s</div>
+    </div>
+  </div>
+
+  <!-- CLEAN CAMERA FEED -->
   <div id="stageWrap" class="stage-wrap">
     <div id="defectBanner" class="defect-banner" style="display:none;"></div>
 
@@ -1253,7 +1165,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <div id="resultAnnounced" class="announced-line"></div>
       <div id="resultSub" class="sub"></div>
       <div class="result-overlay-actions">
-        <button id="btnStartNextOverlay" onclick="resetNowClicked()">▶ Start Next Set</button>
+        <button id="btnStartNextOverlay" onclick="resetNowClicked()">▶ Next Set</button>
         <button id="btnDismissOverlay" class="sec-overlay-btn" onclick="dismissResultOverlay()">View Feed</button>
       </div>
     </div>
@@ -1263,98 +1175,67 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <video id="fileVideo" controls playsinline style="display:none;"></video>
       <canvas id="overlayCanvas" style="display:none;"></canvas>
       <img id="photoImg" style="display:none;" alt="segmented photo" />
-      <div id="emptyPrompt" style="color:var(--muted);text-align:center;padding:30px 24px;max-width:400px;">
-        <div style="font-size:1.2rem;font-weight:800;color:var(--text);margin-bottom:8px;">WIKA FSFD 4 · Cinema QC</div>
-        <div style="font-size:0.86rem;line-height:1.5;margin-bottom:18px;">
-          Edge-to-edge 4-stage inspection (<b>40.0s</b> window).<br/>
-          Tap below to start your camera.
+      <div id="emptyPrompt" style="color:var(--muted);text-align:center;padding:28px 18px;max-width:360px;">
+        <div style="font-size:1.05rem;font-weight:700;color:var(--text);margin-bottom:6px;">WIKA FSFD 4 · QC</div>
+        <div style="font-size:0.82rem;line-height:1.45;margin-bottom:14px;">
+          Show Detector, Allen Key, Manual &amp; Front Plate within <b>40.0s</b>.
         </div>
-        <button class="btn green" style="padding:12px 26px;font-size:0.92rem;" onclick="startLiveCamera()">▶ Start Camera</button>
+        <button class="btn green" style="padding:11px 22px;" onclick="startLiveCamera()">▶ Start Camera</button>
       </div>
     </div>
   </div>
 
-  <!-- FLOATING TOP GLASSMORPHIC HUD -->
-  <div id="guidedHud" class="guided-hud">
-    <div class="hud-left">
-      <div id="hudHeadline" class="hud-title">
-        Stage 1/4 · Show Flow Detector · 40.0s (SET-001)
-      </div>
-      <div class="stage-pills">
-        <div id="pill1" class="stage-pill active">1. Detector</div>
-        <div id="pill2" class="stage-pill">2. Allen Key</div>
-        <div id="pill3" class="stage-pill">3. Manual</div>
-        <div id="pill4" class="stage-pill">4. Plate</div>
-      </div>
-      <div class="timer-row">
-        <div class="timer-track"><div id="timerFill" class="timer-fill"></div></div>
-        <div id="timerLabel" class="timer-label">⏱ 0.0s / 40.0s</div>
-      </div>
-    </div>
-
-    <div class="hud-right">
-      <button id="btnInstallPwa" class="hud-icon-btn" style="display:none;color:#7dd3fc;" onclick="installPwaApp()" title="Install App">📲</button>
-      <button class="hud-icon-btn" onclick="resetNowClicked()" title="Reset Set">↻</button>
-      <button class="hud-icon-btn" onclick="toggleDrawer(true)" title="Input, Settings & Proofs">⚙</button>
-      <div class="approved-box">
-        <div id="approvedCounter" class="approved-num">0</div>
-        <div class="approved-lbl">OK SETS</div>
-      </div>
-    </div>
-  </div>
-
-  <!-- FLOATING STATUS / LATENCY PILL -->
+  <!-- CLEAN SINGLE STATUS & LATENCY BAR -->
   <div id="liveAlert" class="alert-bar alert-info">
     <span id="alertMsg">Tap Start Camera and show Flow Detector</span>
-    <span id="latencyBadge" style="opacity:0.85;white-space:nowrap;">—</span>
+    <span id="latencyBadge" style="opacity:0.9;white-space:nowrap;">—</span>
   </div>
 
-  <!-- FLOATING BOTTOM PROOF CHIPS & ACTION DOCK -->
-  <div class="bottom-hud">
-    <div class="stage-thumbs">
-      <div id="slot1" class="stage-slot">
-        <div style="font-size:0.7rem;color:var(--muted);">1</div>
-        <div class="cap">1. Detector</div>
-      </div>
-      <div id="slot2" class="stage-slot">
-        <div style="font-size:0.7rem;color:var(--muted);">2</div>
-        <div class="cap">2. Key</div>
-      </div>
-      <div id="slot3" class="stage-slot">
-        <div style="font-size:0.7rem;color:var(--muted);">3</div>
-        <div class="cap">3. Manual</div>
-      </div>
-      <div id="slot4" class="stage-slot">
-        <div style="font-size:0.7rem;color:var(--muted);">4</div>
-        <div class="cap">4. Plate</div>
-      </div>
+  <!-- CLEAN ACTION BUTTONS -->
+  <div id="operatorBar" class="operator-action-bar">
+    <span id="operatorHint" class="hint"></span>
+    <div class="operator-btns">
+      <button id="btnStartCam" class="btn green" onclick="startLiveCamera()">▶ Start</button>
+      <button id="btnStopCam" class="btn red" style="display:none" onclick="stopLiveCamera()">⏹ Stop</button>
+      <button id="btnSkipStageTop" class="btn amber" onclick="skipCurrentStage()">⏭ Skip</button>
+      <button id="btnFinishReportTop" class="btn red" onclick="finishAndReportMissing()">🏁 Finish</button>
+      <button id="btnNextSetTop" class="btn green" style="display:none;" onclick="advanceToNextSet()">▶ Next</button>
     </div>
+  </div>
 
-    <div id="operatorBar" class="operator-action-bar">
-      <span id="operatorHint" class="hint"></span>
-      <div class="operator-btns">
-        <button id="btnStartCam" class="btn green" onclick="startLiveCamera()">▶ Start</button>
-        <button id="btnStopCam" class="btn red" style="display:none" onclick="stopLiveCamera()">⏹ Stop</button>
-        <button id="btnSkipStageTop" class="btn amber" onclick="skipCurrentStage()">⏭ Skip</button>
-        <button id="btnFinishReportTop" class="btn red" onclick="finishAndReportMissing()">🏁 Finish</button>
-        <button id="btnNextSetTop" class="btn green" style="display:none;" onclick="advanceToNextSet()">▶ Next Set</button>
-      </div>
+  <!-- COMPACT 4-STAGE PROOF STRIP -->
+  <div class="stage-thumbs">
+    <div id="slot1" class="stage-slot">
+      <div style="font-size:0.7rem;color:var(--muted);">1</div>
+      <div class="cap">1. Detector</div>
+    </div>
+    <div id="slot2" class="stage-slot">
+      <div style="font-size:0.7rem;color:var(--muted);">2</div>
+      <div class="cap">2. Key</div>
+    </div>
+    <div id="slot3" class="stage-slot">
+      <div style="font-size:0.7rem;color:var(--muted);">3</div>
+      <div class="cap">3. Manual</div>
+    </div>
+    <div id="slot4" class="stage-slot">
+      <div style="font-size:0.7rem;color:var(--muted);">4</div>
+      <div class="cap">4. Plate</div>
     </div>
   </div>
 </div>
 
-<!-- SLIDE-OVER DRAWER FOR INPUT SOURCE, SETTINGS & PROOFS -->
+<!-- SLIDE-OVER DRAWER FOR INPUT, SETTINGS & PROOFS -->
 <div id="drawerBackdrop" class="drawer-backdrop" onclick="toggleDrawer(false)"></div>
 <div id="sideDrawer" class="drawer">
   <div class="drawer-hdr">
     <h2>⚙ Input, Settings &amp; Proofs</h2>
-    <button class="btn sec" style="padding:6px 12px;" onclick="toggleDrawer(false)">✕</button>
+    <button class="btn sec" style="flex:0 0 auto;padding:6px 12px;" onclick="toggleDrawer(false)">✕</button>
   </div>
 
   <div id="finalSummaryCard" class="final-summary-card">
     <div class="final-summary-hdr">
       <span id="finalCardHeader"></span>
-      <button class="btn sec" style="padding:4px 9px;font-size:0.72rem;" onclick="replayLastAnnouncement()">🔊</button>
+      <button class="btn sec" style="flex:0 0 auto;padding:4px 9px;font-size:0.72rem;" onclick="replayLastAnnouncement()">🔊</button>
     </div>
     <div id="finalCardChecklist" class="final-summary-grid"></div>
     <div id="finalCardAnnounced" style="font-size:0.75rem;font-weight:600;color:#fde68a;"></div>
@@ -1372,22 +1253,22 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <label>Camera Device</label>
       <div style="display:flex;gap:6px;">
         <select id="cameraSelect"><option value="">Default Camera</option></select>
-        <button class="btn sec" style="flex:0 0 auto;padding:8px 10px;" onclick="refreshCameras()">↻</button>
+        <button class="btn sec" style="flex:0 0 auto;padding:7px 10px;" onclick="refreshCameras()">↻</button>
       </div>
-      <a id="directUrlLink" href="/" target="_blank" rel="noopener" class="btn sec" style="display:none;width:100%;margin-top:8px;text-align:center;text-decoration:none;border-radius:10px;">↗ Open Fullscreen URL</a>
+      <a id="directUrlLink" href="/" target="_blank" rel="noopener" class="btn sec" style="display:none;width:100%;margin-top:8px;text-align:center;text-decoration:none;">↗ Fullscreen URL</a>
     </div>
 
     <div id="panelVideo" style="display:none;">
-      <button class="btn sec" style="width:100%;border-radius:10px;" onclick="document.getElementById('videoFileInput').click();toggleDrawer(false);">
+      <button class="btn sec" style="width:100%;" onclick="document.getElementById('videoFileInput').click();toggleDrawer(false);">
         Select Video (.mp4 / .mov / .webm)
       </button>
       <input id="videoFileInput" type="file" accept="video/*" style="display:none" />
-      <button class="btn green" style="width:100%;margin-top:8px;border-radius:10px;" onclick="replayVideo();toggleDrawer(false);">↺ Replay Video</button>
+      <button class="btn green" style="width:100%;margin-top:8px;" onclick="replayVideo();toggleDrawer(false);">↺ Replay Video</button>
       <div id="videoFileLabel" style="font-size:0.74rem;color:var(--muted);margin-top:6px;"></div>
     </div>
 
     <div id="panelPhoto" style="display:none;">
-      <button class="btn sec" style="width:100%;margin-bottom:8px;border-radius:10px;" onclick="document.getElementById('photoFileInput').click();toggleDrawer(false);">
+      <button class="btn sec" style="width:100%;margin-bottom:8px;" onclick="document.getElementById('photoFileInput').click();toggleDrawer(false);">
         Upload Photo
       </button>
       <input id="photoFileInput" type="file" accept="image/*" style="display:none" />
@@ -1422,7 +1303,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     <div style="display:flex;justify-content:space-between;align-items:center;">
       <h3 style="margin:0;">Completed Set Proofs</h3>
       <a href="/api/download_sets_csv" target="_blank" style="text-decoration:none;">
-        <button class="btn sec" style="padding:4px 10px;font-size:0.7rem;">⬇ CSV</button>
+        <button class="btn sec" style="flex:0 0 auto;padding:4px 10px;font-size:0.7rem;">⬇ CSV</button>
       </a>
     </div>
     <div id="setsGallery" class="log-grid">
@@ -2598,10 +2479,10 @@ async function processGuidedStateMachine(segments, videoEl) {
     return;
   }
 
-  // Stage-1 & Stage-2 stricter dwell lock on GPU; crisp 2-frame lock in CPU/mobile mode
+  // 1-frame instant lock on CPU/mobile for zero input lag; multi-frame dwell on fast GPU
   const cpuFast = Boolean(META && META.device_mode === 'cpu');
-  const reqFrames = cpuFast ? 2 : (currentStage === 1 ? STAGE1_MIN_LOCK_FRAMES : (currentStage === 2 ? STAGE2_MIN_LOCK_FRAMES : MIN_LOCK_FRAMES));
-  const reqDwell = cpuFast ? 0.30 : (currentStage === 1 ? STAGE1_DWELL_SEC : (currentStage === 2 ? STAGE2_DWELL_SEC : DWELL_SEC));
+  const reqFrames = cpuFast ? 1 : (currentStage === 1 ? STAGE1_MIN_LOCK_FRAMES : (currentStage === 2 ? STAGE2_MIN_LOCK_FRAMES : MIN_LOCK_FRAMES));
+  const reqDwell = cpuFast ? 0.0 : (currentStage === 1 ? STAGE1_DWELL_SEC : (currentStage === 2 ? STAGE2_DWELL_SEC : DWELL_SEC));
   if (holdStartSec === null) holdStartSec = clk;
   holdFrames++;
   const progress = Math.min(1, Math.min(holdFrames / reqFrames, (clk - holdStartSec) / reqDwell) * 0.5 + Math.max(holdFrames / reqFrames, (clk - holdStartSec) / reqDwell) * 0.5);
@@ -2912,8 +2793,8 @@ async function pumpFrame(videoEl) {
     const vw = videoEl.videoWidth;
     const vh = videoEl.videoHeight;
     const cpuFast = Boolean(META && META.device_mode === 'cpu');
-    const maxDim = cpuFast ? 416.0 : 640.0;
-    const jpgQual = cpuFast ? 0.72 : 0.84;
+    const maxDim = cpuFast ? 320.0 : 640.0;
+    const jpgQual = cpuFast ? 0.65 : 0.84;
     const sc = Math.min(1.0, maxDim / Math.max(vw, vh));
     offscreen.width = Math.round(vw * sc);
     offscreen.height = Math.round(vh * sc);

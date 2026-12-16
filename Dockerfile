@@ -27,7 +27,7 @@ RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r /app/requirements.docker.txt
 
 COPY web_app.py seg_runtime.py guided_flow.py /app/
-COPY checkpoints/wika_yolo11s_seg_v7/metrics.json checkpoints/wika_yolo11s_seg_v7/best_int8.onnx /app/checkpoints/wika_yolo11s_seg_v7/
+COPY checkpoints/wika_yolo11s_seg_v7/metrics.json checkpoints/wika_yolo11s_seg_v7/best_320_int8.onnx /app/checkpoints/wika_yolo11s_seg_v7/
 COPY sample_photos/ /app/sample_photos/
 
 RUN mkdir -p /app/outputs/live_qc_logs/guided_set_proofs /app/outputs/live_qc_logs/annotated_videos && \

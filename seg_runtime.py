@@ -24,7 +24,7 @@ import math
 import os
 import time
 from types import SimpleNamespace
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import cv2
 import numpy as np
@@ -271,7 +271,7 @@ class TemporalMaskStabilizer:
                 return True
         return False
 
-    def update(self, detections: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    def update(self, detections: List[Dict[str, Any]], instant_conf: float = 0.62) -> List[Dict[str, Any]]:
         if not detections:
             self._tracks.clear()
             return []
@@ -339,7 +339,7 @@ class TemporalMaskStabilizer:
                 }
                 next_tracks.append(tr_out)
 
-                if hits >= 2 or conf >= 0.62:
+                if hits >= 2 or conf >= instant_conf:
                     emitted.append(self._materialize(det, sm_pts, sm_cent, sm_conf))
             else:
                 tr_new = {
@@ -353,8 +353,8 @@ class TemporalMaskStabilizer:
                 self._next_id += 1
                 next_tracks.append(tr_new)
 
-                # Persistence gate: strong detections emit immediately; marginal <0.62 wait 1 confirmation frame
-                if conf >= 0.62:
+                # Persistence gate: strong detections emit immediately; marginal <instant_conf wait 1 confirmation frame
+                if conf >= instant_conf:
                     emitted.append(self._materialize(det, pts, cent, conf))
 
         self._tracks = next_tracks
@@ -530,6 +530,12 @@ class WikaSegmentationEngine:
         polys_xy: List[np.ndarray] = []
 
         for k, i in enumerate(idxs):
+            cid_i = int(cids[i])
+            conf_i = float(confs[i])
+            lbl_i = self.class_names.get(cid_i, str(cid_i))
+            # Skip heavy mask warp/contour decode on weak background boxes that fail class thresholds
+            if conf_i < (0.18 if lbl_i == "loose_allen_key" else 0.25):
+                continue
             bx1 = max(0, min(w - 1, int(math.floor((float(x1_lb[i]) - left) / r))))
             by1 = max(0, min(h - 1, int(math.floor((float(y1_lb[i]) - top) / r))))
             bx2 = max(bx1 + 1, min(w, int(math.ceil((float(x2_lb[i]) - left) / r))))
@@ -565,8 +571,8 @@ class WikaSegmentationEngine:
             poly[:, 0] += float(bx1)
             poly[:, 1] += float(by1)
 
-            sel_confs.append(float(confs[i]))
-            sel_cids.append(int(cids[i]))
+            sel_confs.append(conf_i)
+            sel_cids.append(cid_i)
             masks_list.append(full_mask)
             polys_xy.append(poly)
 
@@ -605,30 +611,42 @@ class WikaSegmentationEngine:
 
     def detect(
         self,
-        image: Image.Image,
+        image: Union[Image.Image, np.ndarray],
         categories: Optional[Sequence[str]] = None,
         conf_threshold: float = 0.44,
         iou_threshold: float = 0.50,
         stabilize: Optional[bool] = None,
     ) -> Dict:
-        rgb_pil = image.convert("RGB")
-        orig_w, orig_h = rgb_pil.size
-        cap_dim = max(960, self._infer_imgsz)
-        max_dim = max(orig_w, orig_h)
-        if max_dim > cap_dim:
-            rgb_pil = rgb_pil.resize(
-                (
-                    max(32, int(round(orig_w * float(cap_dim) / max_dim))),
-                    max(32, int(round(orig_h * float(cap_dim) / max_dim))),
-                ),
-                Image.Resampling.BILINEAR,
-            )
-
         t0 = time.time()
-        rgb = np.asarray(rgb_pil)
-        h, w = rgb.shape[:2]
+        if isinstance(image, np.ndarray):
+            bgr = image
+            orig_h, orig_w = bgr.shape[:2]
+            h, w = orig_h, orig_w
+            cap_dim = max(960, self._infer_imgsz)
+            max_dim = max(w, h)
+            if max_dim > cap_dim:
+                nw = max(32, int(round(w * float(cap_dim) / max_dim)))
+                nh = max(32, int(round(h * float(cap_dim) / max_dim)))
+                bgr = cv2.resize(bgr, (nw, nh), interpolation=cv2.INTER_LINEAR)
+                h, w = bgr.shape[:2]
+        else:
+            rgb_pil = image.convert("RGB")
+            orig_w, orig_h = rgb_pil.size
+            cap_dim = max(960, self._infer_imgsz)
+            max_dim = max(orig_w, orig_h)
+            if max_dim > cap_dim:
+                rgb_pil = rgb_pil.resize(
+                    (
+                        max(32, int(round(orig_w * float(cap_dim) / max_dim))),
+                        max(32, int(round(orig_h * float(cap_dim) / max_dim))),
+                    ),
+                    Image.Resampling.BILINEAR,
+                )
+            rgb = np.asarray(rgb_pil)
+            h, w = rgb.shape[:2]
+            bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+
         frame_area = float(max(1, h * w))
-        bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
 
         allowed = set(categories) if categories else set(self.class_names.values())
         use_stab = True if stabilize is None else bool(stabilize)
@@ -771,7 +789,8 @@ class WikaSegmentationEngine:
         segments = _suppress_conflicting_pouch_masks(segments, bgr)
         segments = _suppress_packed_ubolt_loose_key(segments)
         if use_stab:
-            segments = self._stabilizer.update(segments)
+            instant_c = 0.48 if self._is_onnx else 0.62
+            segments = self._stabilizer.update(segments, instant_conf=instant_c)
         else:
             segments.sort(key=lambda s: (-s["confidence"], s["norm_centroid"][1]))
 
